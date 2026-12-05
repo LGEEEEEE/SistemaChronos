@@ -21,11 +21,10 @@ router.get('/', (req, res) => {
 // ==========================================
 router.get('/planos', pagamentoController.renderPlanos); 
 
-// Rotas do Mercado Pago
+// Rotas de pagamento (Asaas)
 router.post('/pagamento/checkout', pagamentoController.checkout);
 router.post('/pagamento/webhook', pagamentoController.webhook);
 
-// 🚀 ROTA DO RADAR ATUALIZADA (Recebe o ID direto na URL)
 router.get('/pagamento/status/:id', pagamentoController.verificarStatus);
 
 // Rota da Tela de Sucesso

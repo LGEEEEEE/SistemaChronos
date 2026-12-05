@@ -1,20 +1,18 @@
-const { User, Empresa, RegistroPonto, Ferias, Configuracao, Op } = require('../models/db');
-const faceapi = require('@vladmandic/face-api');
+const { isIP } = require('net');
+const prisma = require('../config/prisma');
 const sharp = require('sharp');
-const { Image } = require('canvas');
-const { calcularHorasTrabalhadas, getHorarioExpediente } = require('./calculosController');
 const bcrypt = require('bcryptjs');
 const path = require('path');
 const fs = require('fs');
 const ejs = require('ejs');
 const { createClient } = require('@supabase/supabase-js');
+const faceService = require('../services/faceService');
+const jornadaService = require('../services/jornadaService');
 
-// --- CONFIGURAÇÃO SUPABASE ---
+// --- CONFIGURAÇÃO SUPABASE (APENAS LOGO DA EMPRESA) ---
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
 const supabase = (supabaseUrl && supabaseKey) ? createClient(supabaseUrl, supabaseKey) : null;
-
-if (!supabase) console.warn("ATENÇÃO: Supabase não configurado. Uploads do RH falharão.");
 
 // --- CONFIGURAÇÃO PUPPETEER (PARA PDF) ---
 let puppeteer;
@@ -29,6 +27,65 @@ let chromiumArgs = {};
     }
 })();
 
+const DIAS_VALIDOS = new Set(['0', '1', '2', '3', '4', '5', '6']);
+const REGEX_HORA = /^\d{2}:\d{2}(:\d{2})?$/;
+const REGEX_DATA = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_DIAS_RELATORIO = 366;
+
+function normalizarDiasTrabalho(diasTrabalho) {
+    const lista = Array.isArray(diasTrabalho)
+        ? diasTrabalho
+        : (typeof diasTrabalho === 'string' ? diasTrabalho.split(',') : []);
+    const filtrados = [...new Set(lista.map(d => String(d).trim()).filter(d => DIAS_VALIDOS.has(d)))];
+    return filtrados.length > 0 ? filtrados.join(',') : '1,2,3,4,5';
+}
+
+async function carregarDadosPeriodo(empresaId, funcionarioId, dataInicio, dataFim) {
+    if (!REGEX_DATA.test(String(dataInicio || '')) || !REGEX_DATA.test(String(dataFim || ''))) {
+        throw new Error('Formato de data inválido.');
+    }
+
+    const listaFuncionarios = await prisma.user.findMany({
+        where: { role: { in: ['funcionario', 'rh'] }, empresaId },
+        orderBy: { nome: 'asc' }
+    });
+
+    const funcionariosParaProcessar = funcionarioId && funcionarioId !== 'todos'
+        ? listaFuncionarios.filter(f => f.id === Number(funcionarioId))
+        : listaFuncionarios;
+
+    const ids = funcionariosParaProcessar.map(u => u.id);
+    const dtInicio = new Date(`${dataInicio}T00:00:00-03:00`);
+    const dtFim = new Date(`${dataFim}T23:59:59-03:00`);
+
+    if (isNaN(dtInicio) || isNaN(dtFim) || dtInicio > dtFim) {
+        throw new Error('Período de datas inválido.');
+    }
+
+    const diffDias = Math.ceil((dtFim - dtInicio) / (1000 * 60 * 60 * 24));
+    if (diffDias > MAX_DIAS_RELATORIO) {
+        throw new Error('O período máximo permitido por consulta é de 366 dias.');
+    }
+
+    const [registros, ferias, configAlmoco] = await Promise.all([
+        ids.length > 0
+            ? prisma.registroPonto.findMany({ where: { userId: { in: ids }, timestamp: { gte: dtInicio, lte: dtFim } }, orderBy: { timestamp: 'asc' } })
+            : [],
+        ids.length > 0
+            ? prisma.ferias.findMany({ where: { userId: { in: ids } } })
+            : [],
+        prisma.configuracao.findUnique({ where: { empresaId_chave: { empresaId, chave: 'duracao_almoco_minutos' } } })
+    ]);
+
+    return {
+        listaFuncionarios,
+        funcionariosParaProcessar,
+        registros,
+        ferias,
+        duracaoAlmoco: configAlmoco ? parseInt(configAlmoco.valor, 10) : 60
+    };
+}
+
 // =================================================================
 // FUNÇÕES DA DASHBOARD E CONFIGURAÇÕES
 // =================================================================
@@ -36,12 +93,15 @@ let chromiumArgs = {};
 exports.renderDashboard = async (req, res) => {
     try {
         const { empresaId } = req.session;
-        const todosUsuarios = await User.findAll({ where: { role: { [Op.in]: ['funcionario', 'rh'] }, EmpresaId: empresaId }, order: [['nome', 'ASC']] });
+        const todosUsuarios = await prisma.user.findMany({
+            where: { role: { in: ['funcionario', 'rh'] }, empresaId },
+            orderBy: { nome: 'asc' }
+        });
         const hoje = new Date();
         const inicioDoDia = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 0, 0, 0, 0);
         const fimDoDia = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 23, 59, 59, 999);
 
-        const empresa = await Empresa.findByPk(empresaId);
+        const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
         let diasParaVencer = null;
         if (empresa && empresa.dataVencimento) {
             const vencimento = new Date(empresa.dataVencimento);
@@ -54,24 +114,32 @@ exports.renderDashboard = async (req, res) => {
 
         if (idsDosFuncionarios.length > 0) {
             [registrosDeHoje, todasFerias] = await Promise.all([
-                RegistroPonto.findAll({ where: { UserId: idsDosFuncionarios, timestamp: { [Op.between]: [inicioDoDia, fimDoDia] } }, order: [['UserId', 'ASC'], ['timestamp', 'ASC']] }),
-                Ferias.findAll({ where: { UserId: idsDosFuncionarios }, order: [['dataInicio', 'DESC']] })
+                prisma.registroPonto.findMany({
+                    where: { userId: { in: idsDosFuncionarios }, timestamp: { gte: inicioDoDia, lte: fimDoDia } },
+                    orderBy: [{ userId: 'asc' }, { timestamp: 'asc' }]
+                }),
+                prisma.ferias.findMany({
+                    where: { userId: { in: idsDosFuncionarios } },
+                    orderBy: { dataInicio: 'desc' }
+                })
             ]);
         }
 
-        const configAlmoco = await Configuracao.findOne({ where: { chave: 'duracao_almoco_minutos', EmpresaId: empresaId } });
+        const configAlmoco = await prisma.configuracao.findUnique({
+            where: { empresaId_chave: { empresaId, chave: 'duracao_almoco_minutos' } }
+        });
         const duracaoAlmocoAtual = configAlmoco ? configAlmoco.valor : '60';
 
         const registrosPorUsuario = {};
-        registrosDeHoje.forEach(r => { (registrosPorUsuario[r.UserId] = registrosPorUsuario[r.UserId] || []).push(r); });
+        registrosDeHoje.forEach(r => { (registrosPorUsuario[r.userId] = registrosPorUsuario[r.userId] || []).push(r); });
 
         const feriasPorUsuario = {};
-        todasFerias.forEach(f => { (feriasPorUsuario[f.UserId] = feriasPorUsuario[f.UserId] || []).push(f); });
+        todasFerias.forEach(f => { (feriasPorUsuario[f.userId] = feriasPorUsuario[f.userId] || []).push(f); });
 
         const horasPorUsuario = {}, expedientes = {};
         todosUsuarios.forEach(u => {
-            horasPorUsuario[u.id] = calcularHorasTrabalhadas(registrosPorUsuario[u.id] || []);
-            expedientes[u.id] = getHorarioExpediente(u, hoje);
+            horasPorUsuario[u.id] = jornadaService.calcularHorasTrabalhadas(registrosPorUsuario[u.id] || []);
+            expedientes[u.id] = jornadaService.getHorarioExpediente(u, hoje);
         });
 
         res.render('rh_dashboard', {
@@ -83,7 +151,8 @@ exports.renderDashboard = async (req, res) => {
             duracaoAlmocoAtual,
             query: req.query,
             userIdLogado: req.session.userId,
-            diasParaVencer
+            diasParaVencer,
+            empresa
         });
     } catch (error) {
         console.error("Erro dashboard RH:", error);
@@ -93,29 +162,58 @@ exports.renderDashboard = async (req, res) => {
 
 exports.salvarConfiguracoes = async (req, res) => {
     try {
-        await Configuracao.upsert({ chave: 'duracao_almoco_minutos', valor: req.body.duracaoAlmocoMinutos.toString(), EmpresaId: req.session.empresaId });
+        const minutos = parseInt(req.body.duracaoAlmocoMinutos, 10);
+        if (!Number.isInteger(minutos) || minutos < 0 || minutos > 240) {
+            return res.status(400).send('Duração de almoço inválida (permitido: 0 a 240 minutos).');
+        }
+        await prisma.configuracao.upsert({
+            where: { empresaId_chave: { empresaId: req.session.empresaId, chave: 'duracao_almoco_minutos' } },
+            update: { valor: String(minutos) },
+            create: { chave: 'duracao_almoco_minutos', valor: String(minutos), empresaId: req.session.empresaId }
+        });
         res.redirect('/rh/dashboard?msg=config_salva');
     } catch (error) { res.status(500).send('Erro.'); }
 };
 
-// =================================================================
-// FUNÇÕES DE EMPRESA (DADOS E LOGO)
-// =================================================================
+function extrairRedeWifi(ip) {
+    const limpo = (ip || '').trim().replace(/^::ffff:/, '');
+    if (isIP(limpo) !== 6 || limpo === '::1') return limpo;
+
+    const partes = limpo.split('::');
+    const esq = partes[0] ? partes[0].split(':').filter(Boolean) : [];
+    const dir = partes[1] ? partes[1].split(':').filter(Boolean) : [];
+    const zeros = Array(Math.max(0, 8 - esq.length - dir.length)).fill('0');
+    const completo = [...esq, ...zeros, ...dir];
+    return `${completo.slice(0, 4).join(':')}::/64`;
+}
 
 exports.renderEditarEmpresa = async (req, res) => {
     try {
         const empresaId = req.session.empresaId;
-        const empresa = await Empresa.findByPk(empresaId);
-        const configIp = await Configuracao.findOne({ where: { chave: 'allowed_ips', EmpresaId: empresaId } });
+        const [empresa, configIp, totalFuncionarios] = await Promise.all([
+            prisma.empresa.findUnique({ where: { id: empresaId } }),
+            prisma.configuracao.findUnique({ where: { empresaId_chave: { empresaId, chave: 'allowed_ips' } } }),
+            prisma.user.count({ where: { empresaId, role: 'funcionario' } })
+        ]);
+
+        let diasParaVencer = null;
+        if (empresa && empresa.dataVencimento) {
+            const hoje = new Date();
+            diasParaVencer = Math.ceil((new Date(empresa.dataVencimento) - hoje) / (1000 * 60 * 60 * 24));
+        }
 
         let userIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || req.ip;
-        if (typeof userIp === 'string') userIp = userIp.split(',')[0].trim();
-        if (userIp === '::1' || userIp === '::ffff:127.0.0.1') userIp = '127.0.0.1';
+        if (typeof userIp === 'string') userIp = userIp.split(',')[0].trim().replace(/^::ffff:/, '');
+        if (userIp === '::1') userIp = '127.0.0.1';
+        const userRedeWifi = extrairRedeWifi(userIp);
 
         res.render('editar_empresa', {
             empresa,
             allowedIps: configIp ? configIp.valor : '',
             userIp,
+            userRedeWifi,
+            diasParaVencer,
+            totalFuncionarios,
             query: req.query
         });
     } catch (error) {
@@ -129,17 +227,22 @@ exports.editarEmpresa = async (req, res) => {
         const { nome, cnpj, allowedIps } = req.body;
         if (!nome || nome.trim() === '') return res.redirect('/rh/empresa?erro=nome_vazio');
 
-        const configExistente = await Configuracao.findOne({ where: { chave: 'allowed_ips', EmpresaId: req.session.empresaId } });
+        const valorIps = (allowedIps || '').trim();
+        await prisma.configuracao.upsert({
+            where: { empresaId_chave: { empresaId: req.session.empresaId, chave: 'allowed_ips' } },
+            update: { valor: valorIps },
+            create: { chave: 'allowed_ips', valor: valorIps, empresaId: req.session.empresaId }
+        });
 
-        if (configExistente) {
-            await configExistente.update({ valor: (allowedIps || '').trim() });
-        } else {
-            await Configuracao.create({ chave: 'allowed_ips', valor: (allowedIps || '').trim(), EmpresaId: req.session.empresaId });
-        }
-
-        await Empresa.update({ nome, cnpj }, { where: { id: req.session.empresaId } });
+        await prisma.empresa.update({
+            where: { id: req.session.empresaId },
+            data: { nome: nome.trim(), cnpj: cnpj && cnpj.trim() !== '' ? cnpj.trim() : null }
+        });
         res.redirect('/rh/empresa?msg=dados_salvos');
     } catch (error) {
+        if (error.code === 'P2002') {
+            return res.redirect('/rh/empresa?erro=cnpj_duplicado');
+        }
         res.status(500).send('Erro ao guardar.');
     }
 };
@@ -147,8 +250,10 @@ exports.editarEmpresa = async (req, res) => {
 exports.atualizarLogo = async (req, res) => {
     try {
         if (!req.file) return res.status(400).send('Nenhuma imagem enviada.');
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(req.file.mimetype)) {
+            return res.status(400).send('Formato de imagem inválido. Envie JPG, PNG ou WebP.');
+        }
         const empresaId = req.session.empresaId;
-        const empresa = await Empresa.findByPk(empresaId);
 
         if (supabase) {
             const bufferComprimido = await sharp(req.file.buffer)
@@ -165,7 +270,10 @@ exports.atualizarLogo = async (req, res) => {
             if (error) throw error;
 
             const { data } = supabase.storage.from('ponto-comprovantes').getPublicUrl(fileName);
-            await empresa.update({ logoPath: data.publicUrl });
+            await prisma.empresa.update({
+                where: { id: empresaId },
+                data: { logoPath: data.publicUrl }
+            });
         }
         res.redirect('/rh/empresa?msg=logo_atualizada');
     } catch (error) {
@@ -184,90 +292,110 @@ exports.atualizarLogo = async (req, res) => {
 exports.renderCadastro = (req, res) => res.render('cadastro');
 
 exports.cadastrarFuncionario = async (req, res) => {
+    const nome = typeof req.body.nome === 'string' ? req.body.nome.trim() : '';
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const senha = typeof req.body.senha === 'string' ? req.body.senha : '';
 
-    const { nome, email, senha } = req.body;
+    if (!nome || !email || senha.length < 6) {
+        return res.status(400).render('erro_generico', {
+            titulo: 'Dados Inválidos',
+            mensagem: 'Informe nome, e-mail válido e senha com pelo menos 6 caracteres.',
+            voltarLink: '/cadastro'
+        });
+    }
+
     try {
-        // ==========================================
-        // 🛑 TRAVA DE LIMITE DINÂMICA (Gatekeeper SuperAdmin)
-        // ==========================================
-        const empresa = await Empresa.findByPk(req.session.empresaId);
-
-        // Mantendo a tradição: A Empresa Matriz (ID 1) tem recursos infinitos
-        if (empresa.id !== 1) {
-            const contagemFuncionarios = await User.count({
-                where: {
-                    EmpresaId: req.session.empresaId,
-                    role: 'funcionario' // 👈 AGORA ELE IGNORA O RH NA CONTAGEM DO LIMITE!
-                }
+        if (req.file && (!req.file.mimetype || !req.file.mimetype.startsWith('image/'))) {
+            return res.status(400).render('erro_generico', {
+                titulo: 'Arquivo Inválido',
+                mensagem: 'Envie um arquivo de imagem válido para a biometria facial.',
+                voltarLink: '/cadastro'
             });
-
-            // Agora o leão de chácara olha o limite que foi definido no banco!
-            if (contagemFuncionarios >= empresa.limiteFuncionarios) {
-                return res.status(403).render('erro_generico', {
-                    titulo: 'Limite de Plano Atingido',
-                    mensagem: `O seu plano atual permite até ${empresa.limiteFuncionarios} colaboradores. Acesse "Definições da Empresa" para fazer o upgrade.`,
-                    voltarLink: '/rh/dashboard'
-                });
-            }
         }
-        // ==========================================
 
         const senhaHash = await bcrypt.hash(senha, 10);
-        let fotoReferenciaUrl = null;
-        const diasTrabalhoStr = req.body.diasTrabalho ? req.body.diasTrabalho.join(',') : '1,2,3,4,5';
+        const diasTrabalhoStr = normalizarDiasTrabalho(req.body.diasTrabalho);
 
+        let descritorFacial = null;
         if (req.file) {
-            if (!supabase) throw new Error("Supabase nulo. As chaves não foram carregadas do .env.");
-            const fileName = `ref_novo_${Date.now()}.jpg`;
-            const { data, error } = await supabase.storage.from('ponto-comprovantes').upload(fileName, req.file.buffer, { contentType: req.file.mimetype, upsert: false });
-            if (error) throw new Error(`Erro do Supabase: ${error.message}`);
-            const { data: publicData } = supabase.storage.from('ponto-comprovantes').getPublicUrl(fileName);
-            fotoReferenciaUrl = publicData.publicUrl;
-
-            try {
-                const imgRef = new Image();
-                imgRef.src = req.file.buffer;
-                const options = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 });
-                const detRef = await faceapi.detectSingleFace(imgRef, options).withFaceLandmarks().withFaceDescriptor();
-
-                if (detRef) {
-                    req.body.faceDescriptorTexto = JSON.stringify(Array.from(detRef.descriptor));
-                } else {
-                    throw new Error("Rosto não detectado. Tente uma foto com iluminação melhor.");
-                }
-            } catch (errIA) {
-                throw new Error("Falha na Inteligência Artificial ao ler o rosto: " + errIA.message);
+            descritorFacial = await faceService.extrairDescritor(req.file.buffer);
+            if (!descritorFacial) {
+                throw new Error("Rosto não detectado. Tente uma foto com iluminação melhor.");
             }
         }
 
-        await User.create({
-            nome, email, senha: senhaHash, role: 'funcionario',
-            EmpresaId: req.session.empresaId,
-            fotoReferenciaUrl,
-            diasTrabalho: diasTrabalhoStr,
-            faceDescriptor: req.body.faceDescriptorTexto || null
-        });
-        res.redirect('/rh/dashboard?msg=func_cadastrado');
+        const empresaId = req.session.empresaId;
+        const novoFuncionario = await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM "Empresa" WHERE id = ${empresaId} FOR UPDATE`;
 
-    } catch (error) {
-        if (error.name === 'SequelizeUniqueConstraintError') {
-            return res.status(400).render('erro_generico', { titulo: 'Email já em uso', mensagem: 'Já existe um funcionário cadastrado com este email.', voltarLink: '/cadastro' });
+            const empresa = await tx.empresa.findUnique({ where: { id: empresaId } });
+            if (!empresa) {
+                const err = new Error('Empresa não encontrada.');
+                err.status = 404;
+                throw err;
+            }
+
+            if (empresa.id !== 1) {
+                const contagemFuncionarios = await tx.user.count({
+                    where: { empresaId, role: 'funcionario' }
+                });
+
+                if (contagemFuncionarios >= empresa.limiteFuncionarios) {
+                    const err = new Error(`O seu plano atual permite até ${empresa.limiteFuncionarios} colaboradores. Acesse "Definições da Empresa" para fazer upgrade ou solicitar o plano Enterprise.`);
+                    err.code = 'PLAN_LIMIT';
+                    err.status = 403;
+                    throw err;
+                }
+            }
+
+            return tx.user.create({
+                data: {
+                    nome,
+                    email,
+                    senha: senhaHash,
+                    role: 'funcionario',
+                    empresaId,
+                    diasTrabalho: diasTrabalhoStr,
+                    faceDescriptor: descritorFacial ? faceService.serializarDescritor(descritorFacial) : null
+                }
+            });
+        });
+
+        if (descritorFacial) {
+            faceService.atualizarCache(novoFuncionario.id, descritorFacial);
         }
-        res.status(500).render('erro_generico', { titulo: 'Falha Técnica', mensagem: `Erro retornado: ${error.message}`, voltarLink: '/cadastro' });
+
+        res.redirect('/rh/dashboard?msg=func_cadastrado');
+    } catch (error) {
+        if (error.code === 'PLAN_LIMIT') {
+            return res.status(403).render('erro_generico', {
+                titulo: 'Limite de Plano Atingido',
+                mensagem: error.message,
+                voltarLink: '/rh/dashboard'
+            });
+        }
+        if (error.code === 'P2002') {
+            return res.status(400).render('erro_generico', { titulo: 'E-mail já em uso', mensagem: 'Já existe um colaborador cadastrado com este e-mail.', voltarLink: '/cadastro' });
+        }
+        res.status(error.status || 500).render('erro_generico', { titulo: 'Não foi possível cadastrar', mensagem: error.message || 'Erro interno no cadastro.', voltarLink: '/cadastro' });
     }
 };
 
 exports.deletarFuncionario = async (req, res) => {
     try {
-        const { id } = req.params;
-        if (parseInt(id) === req.session.userId) {
+        const id = Number(req.params.id);
+        if (id === req.session.userId) {
             return res.redirect('/rh/dashboard?erro=auto_exclusao');
         }
 
-        const funcionario = await User.findOne({ where: { id: id, EmpresaId: req.session.empresaId, role: { [Op.in]: ['funcionario', 'rh'] } } });
+        const funcionario = await prisma.user.findFirst({
+            where: { id, empresaId: req.session.empresaId, role: { in: ['funcionario', 'rh'] } }
+        });
         if (!funcionario) return res.status(404).send('Funcionário não encontrado ou não pertence à sua empresa.');
 
-        await funcionario.destroy();
+        await prisma.user.delete({ where: { id: funcionario.id } });
+        faceService.removerDoCache(funcionario.id);
+
         res.redirect('/rh/dashboard?msg=func_deletado');
     } catch (error) {
         res.status(500).send('Erro interno ao excluir.');
@@ -276,7 +404,9 @@ exports.deletarFuncionario = async (req, res) => {
 
 exports.renderEditarFuncionario = async (req, res) => {
     try {
-        const funcionario = await User.findOne({ where: { id: req.params.id, EmpresaId: req.session.empresaId, role: { [Op.in]: ['funcionario', 'rh'] } } });
+        const funcionario = await prisma.user.findFirst({
+            where: { id: Number(req.params.id), empresaId: req.session.empresaId, role: { in: ['funcionario', 'rh'] } }
+        });
         if (!funcionario) return res.status(404).send('Funcionário não encontrado.');
         res.render('editar_funcionario', { funcionario });
     } catch (error) { res.status(500).send('Erro.'); }
@@ -284,88 +414,206 @@ exports.renderEditarFuncionario = async (req, res) => {
 
 exports.editarFuncionario = async (req, res) => {
     try {
-        const { nome, email, senha } = req.body;
-        const diasTrabalhoStr = req.body.diasTrabalho ? req.body.diasTrabalho.join(',') : '1,2,3,4,5';
-        const dadosParaAtualizar = { nome, email, diasTrabalho: diasTrabalhoStr };
-        if (senha && senha.trim() !== '') dadosParaAtualizar.senha = await bcrypt.hash(senha, 10);
+        const funcionarioId = Number(req.params.id);
+        const funcionario = await prisma.user.findFirst({
+            where: { id: funcionarioId, empresaId: req.session.empresaId, role: { in: ['funcionario', 'rh'] } }
+        });
+        if (!funcionario) return res.status(404).send('Funcionário não encontrado.');
 
-        if (req.file) {
-            if (!supabase) throw new Error("Supabase não configurado!");
-            const fileName = `ref_${req.params.id}_${Date.now()}.jpg`;
-            const { error } = await supabase.storage.from('ponto-comprovantes').upload(fileName, req.file.buffer, { contentType: req.file.mimetype });
-            if (error) throw new Error("Falha no upload.");
-            const { data } = supabase.storage.from('ponto-comprovantes').getPublicUrl(fileName);
-            dadosParaAtualizar.fotoReferenciaUrl = data.publicUrl;
+        const nome = typeof req.body.nome === 'string' ? req.body.nome.trim() : '';
+        const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const senha = typeof req.body.senha === 'string' ? req.body.senha : '';
 
-            try {
-                const imgRef = new Image();
-                imgRef.src = req.file.buffer;
-                const options = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 });
-                const detRef = await faceapi.detectSingleFace(imgRef, options).withFaceLandmarks().withFaceDescriptor();
-
-                if (detRef) {
-                    dadosParaAtualizar.faceDescriptor = JSON.stringify(Array.from(detRef.descriptor));
-                } else {
-                    throw new Error("Rosto não detectado na nova foto.");
-                }
-            } catch (errIA) {
-                throw new Error("Falha na IA ao ler o novo rosto: " + errIA.message);
-            }
+        if (!nome || !email) {
+            return res.status(400).send('Nome e e-mail são obrigatórios.');
+        }
+        if (senha.trim() !== '' && senha.length < 6) {
+            return res.status(400).send('A nova senha deve ter pelo menos 6 caracteres.');
         }
 
-        await User.update(dadosParaAtualizar, { where: { id: req.params.id, EmpresaId: req.session.empresaId, role: { [Op.in]: ['funcionario', 'rh'] } } });
+        const diasTrabalhoStr = normalizarDiasTrabalho(req.body.diasTrabalho);
+        const dadosParaAtualizar = { nome, email, diasTrabalho: diasTrabalhoStr };
+        if (senha.trim() !== '') dadosParaAtualizar.senha = await bcrypt.hash(senha, 10);
+
+        let novoDescritor = null;
+        if (req.file) {
+            if (!req.file.mimetype || !req.file.mimetype.startsWith('image/')) {
+                return res.status(400).send('Arquivo de imagem inválido.');
+            }
+            novoDescritor = await faceService.extrairDescritor(req.file.buffer);
+            if (!novoDescritor) {
+                throw new Error("Rosto não detectado na nova foto.");
+            }
+            dadosParaAtualizar.faceDescriptor = faceService.serializarDescritor(novoDescritor);
+        }
+
+        await prisma.user.update({
+            where: { id: funcionario.id },
+            data: dadosParaAtualizar
+        });
+
+        if (novoDescritor) {
+            faceService.atualizarCache(funcionario.id, novoDescritor);
+        }
+
         res.redirect('/rh/dashboard?msg=func_editado');
     } catch (error) {
+        if (error.code === 'P2002') {
+            return res.status(400).send('Este e-mail já está em uso por outro usuário.');
+        }
         res.status(500).send('Erro ao salvar os dados: ' + error.message);
     }
 };
 
 exports.definirHorario = async (req, res) => {
     try {
-        await User.update({ horarioEntrada: req.body.horarioEntrada, horarioSaida: req.body.horarioSaida }, { where: { id: req.params.id, EmpresaId: req.session.empresaId } });
+        const { horarioEntrada, horarioSaida } = req.body;
+        if (!REGEX_HORA.test(String(horarioEntrada || '')) || !REGEX_HORA.test(String(horarioSaida || ''))) {
+            return res.status(400).send('Formato de horário inválido.');
+        }
+
+        await prisma.user.updateMany({
+            where: { id: Number(req.params.id), empresaId: req.session.empresaId, role: { in: ['funcionario', 'rh'] } },
+            data: { horarioEntrada, horarioSaida }
+        });
         res.redirect('/rh/dashboard?msg=horario_definido');
     } catch (error) { res.status(500).send('Erro.'); }
 };
 
 exports.agendarFerias = async (req, res) => {
     try {
-        await Ferias.create({ dataInicio: req.body.dataInicio, dataFim: req.body.dataFim, UserId: req.body.funcionarioId, EmpresaId: req.session.empresaId });
+        const { dataInicio, dataFim, funcionarioId } = req.body;
+        if (!REGEX_DATA.test(String(dataInicio || '')) || !REGEX_DATA.test(String(dataFim || '')) || dataInicio > dataFim) {
+            return res.status(400).send('Período de férias inválido.');
+        }
+
+        const funcionario = await prisma.user.findFirst({
+            where: { id: Number(funcionarioId), empresaId: req.session.empresaId, role: { in: ['funcionario', 'rh'] } }
+        });
+        if (!funcionario) return res.status(404).send('Funcionário não encontrado.');
+
+        await prisma.ferias.create({
+            data: { dataInicio, dataFim, userId: funcionario.id }
+        });
         res.redirect('/rh/dashboard?msg=func_editado');
     } catch (error) { res.status(500).send('Erro.'); }
 };
 
 exports.excluirRegistroPonto = async (req, res) => {
     try {
-        await RegistroPonto.destroy({ where: { id: req.params.id } });
-        res.redirect((req.header('Referer') || '/rh/dashboard') + '?msg=registro_excluido');
-    } catch (error) { res.status(500).send('Erro.'); }
+        const registroId = Number(req.params.id);
+        const empresaId = req.session.empresaId;
+        if (!Number.isInteger(registroId) || registroId <= 0 || !empresaId) {
+            return res.status(400).send('Requisição inválida.');
+        }
+
+        const registro = await prisma.registroPonto.findUnique({
+            where: { id: registroId },
+            include: { user: { select: { empresaId: true } } }
+        });
+
+        if (!registro) {
+            return res.status(404).send('Registro de ponto não encontrado.');
+        }
+        if (!registro.user || registro.user.empresaId !== empresaId) {
+            return res.status(403).send('Acesso negado: registro pertence a outra empresa.');
+        }
+
+        await prisma.registroPonto.delete({ where: { id: registro.id } });
+
+        let destino = '/rh/dashboard?msg=registro_excluido';
+        const referer = req.header('Referer');
+        if (referer) {
+            try {
+                const url = new URL(referer, `${req.protocol}://${req.get('host')}`);
+                url.searchParams.set('msg', 'registro_excluido');
+                destino = `${url.pathname}${url.search}`;
+            } catch {
+                // Fallback seguro caso o header Referer seja invalido.
+            }
+        }
+        res.redirect(destino);
+    } catch (error) {
+        res.status(500).send('Erro ao excluir registro de ponto.');
+    }
 };
 
 exports.renderRegistroManual = async (req, res) => {
     try {
-        const funcionario = await User.findOne({ where: { id: req.params.id, EmpresaId: req.session.empresaId } });
+        const funcionario = await prisma.user.findFirst({
+            where: { id: Number(req.params.id), empresaId: req.session.empresaId, role: { in: ['funcionario', 'rh'] } }
+        });
+        if (!funcionario) return res.status(404).send('Funcionário não encontrado.');
         res.render('registro_manual', { funcionario });
     } catch (error) { res.status(500).send("Erro ao abrir a tela de registro manual."); }
 };
 
 exports.salvarRegistroManual = async (req, res) => {
     try {
-        const funcionarioId = req.params.id;
+        const funcionarioId = Number(req.params.id);
+        const empresaId = req.session.empresaId;
         const { data, entrada, saidaAlmoco, voltaAlmoco, saida } = req.body;
-        if (!data) return res.status(400).send("A data do registro é obrigatória!");
 
-        const criarTs = (h) => h ? new Date(`${data}T${h}:00-03:00`) : null;
-        const timestamps = { 'Entrada': criarTs(entrada), 'Saida Almoço': criarTs(saidaAlmoco), 'Volta Almoço': criarTs(voltaAlmoco), 'Saida': criarTs(saida) };
-
-        await RegistroPonto.destroy({ where: { UserId: funcionarioId, timestamp: { [Op.between]: [new Date(`${data}T00:00:00-03:00`), new Date(`${data}T23:59:59-03:00`)] } } });
-
-        for (const tipo in timestamps) {
-            if (timestamps[tipo] && !isNaN(timestamps[tipo])) {
-                await RegistroPonto.create({ UserId: funcionarioId, tipo: tipo, timestamp: timestamps[tipo], fotoUrl: 'Lançamento Manual (RH)' });
+        if (!Number.isInteger(funcionarioId) || funcionarioId <= 0 || !empresaId) {
+            return res.status(400).send('Requisição inválida.');
+        }
+        if (!REGEX_DATA.test(String(data || ''))) {
+            return res.status(400).send("A data do registro é obrigatória e deve ser válida!");
+        }
+        for (const h of [entrada, saidaAlmoco, voltaAlmoco, saida]) {
+            if (h && !REGEX_HORA.test(String(h))) {
+                return res.status(400).send('Formato de horário inválido.');
             }
         }
+
+        const inicioDia = new Date(`${data}T00:00:00-03:00`);
+        const fimDia = new Date(`${data}T23:59:59-03:00`);
+        if (isNaN(inicioDia) || isNaN(fimDia)) {
+            return res.status(400).send('Data do registro inválida.');
+        }
+
+        const funcionario = await prisma.user.findFirst({
+            where: { id: funcionarioId, empresaId, role: { in: ['funcionario', 'rh'] } }
+        });
+        if (!funcionario) {
+            return res.status(404).send('Funcionário não encontrado ou não pertence à sua empresa.');
+        }
+
+        const criarTs = (h) => h ? new Date(`${data}T${h}:00-03:00`) : null;
+        const timestamps = {
+            'Entrada': criarTs(entrada),
+            'Saida Almoço': criarTs(saidaAlmoco),
+            'Volta Almoço': criarTs(voltaAlmoco),
+            'Saida': criarTs(saida)
+        };
+
+        await prisma.$transaction(async (tx) => {
+            await tx.registroPonto.deleteMany({
+                where: {
+                    userId: funcionario.id,
+                    user: { empresaId },
+                    timestamp: { gte: inicioDia, lte: fimDia }
+                }
+            });
+
+            for (const tipo in timestamps) {
+                if (timestamps[tipo] && !isNaN(timestamps[tipo])) {
+                    await tx.registroPonto.create({
+                        data: {
+                            userId: funcionario.id,
+                            tipo,
+                            timestamp: timestamps[tipo],
+                            fotoUrl: 'Lançamento Manual (RH)'
+                        }
+                    });
+                }
+            }
+        });
+
         res.redirect('/rh/dashboard?msg=registro_manual_ok');
-    } catch (error) { res.status(500).send(`Erro ao salvar manual: ${error.message}`); }
+    } catch (error) {
+        res.status(500).send(`Erro ao salvar manual: ${error.message}`);
+    }
 };
 
 // =================================================================
@@ -381,47 +629,21 @@ exports.renderRelatorios = async (req, res) => {
         const fim = dataFim || hoje.toISOString().split('T')[0];
         const funcIdSelecionado = funcionarioId || 'todos';
 
-        const listaFuncionarios = await User.findAll({ where: { role: { [Op.in]: ['funcionario', 'rh'] }, EmpresaId: empresaId }, order: [['nome', 'ASC']] });
-        let funcionariosParaProcessar = funcIdSelecionado !== 'todos' ? listaFuncionarios.filter(f => f.id == funcIdSelecionado) : listaFuncionarios;
+        const { listaFuncionarios, funcionariosParaProcessar, registros, ferias } =
+            await carregarDadosPeriodo(empresaId, funcIdSelecionado, inicio, fim);
 
-        const ids = funcionariosParaProcessar.map(u => u.id);
-        let registrosNoPeriodo = [], todasFerias = [];
-        if (ids.length > 0) {
-            const dtInicio = new Date(`${inicio}T00:00:00-03:00`);
-            const dtFim = new Date(`${fim}T23:59:59-03:00`);
-            [registrosNoPeriodo, todasFerias] = await Promise.all([
-                RegistroPonto.findAll({ where: { UserId: ids, timestamp: { [Op.between]: [dtInicio, dtFim] } } }),
-                Ferias.findAll({ where: { UserId: ids } })
-            ]);
-        }
-
-        const faltas = [];
-        let dataAtualLoop = new Date(`${inicio}T00:00:00-03:00`);
-        const dataFinalObj = new Date(`${fim}T00:00:00-03:00`);
-
-        while (dataAtualLoop <= dataFinalObj) {
-            const diaSemana = dataAtualLoop.getDay();
-            const dataFormatada = dataAtualLoop.toISOString().split('T')[0];
-
-            for (const func of funcionariosParaProcessar) {
-                const diasTrabalhoFunc = func.diasTrabalho || '1,2,3,4,5';
-                if (!diasTrabalhoFunc.includes(diaSemana.toString())) continue;
-
-                const estaDeFerias = todasFerias.some(f => {
-                    const i = new Date(f.dataInicio + 'T00:00:00-03:00');
-                    const final = new Date(f.dataFim + 'T23:59:59-03:00');
-                    return dataAtualLoop >= i && dataAtualLoop <= final;
-                });
-                if (estaDeFerias) continue;
-
-                const temRegistro = registrosNoPeriodo.some(r => r.UserId === func.id && new Date(r.timestamp).toISOString().split('T')[0] === dataFormatada);
-                if (!temRegistro) faltas.push({ nome: func.nome, data: dataFormatada });
-            }
-            dataAtualLoop.setDate(dataAtualLoop.getDate() + 1);
-        }
+        const faltas = jornadaService.gerarRelatorioFaltas({
+            funcionarios: funcionariosParaProcessar,
+            registros,
+            ferias,
+            dataInicio: inicio,
+            dataFim: fim
+        });
 
         res.render('relatorios', { faltas, dataInicio: inicio, dataFim: fim, listaFuncionarios, funcionarioIdSelecionado: funcIdSelecionado });
-    } catch (error) { res.render('relatorios', { error: "Erro.", faltas: [], dataInicio: '', dataFim: '', listaFuncionarios: [], funcionarioIdSelecionado: '' }); }
+    } catch (error) {
+        res.render('relatorios', { error: "Erro.", faltas: [], dataInicio: '', dataFim: '', listaFuncionarios: [], funcionarioIdSelecionado: '' });
+    }
 };
 
 exports.downloadRelatorioCsv = async (req, res) => {
@@ -431,43 +653,22 @@ exports.downloadRelatorioCsv = async (req, res) => {
         if (!dataInicio || !dataFim) return res.status(400).send("Datas vazias.");
         const funcIdSelecionado = funcionarioId || 'todos';
 
-        const listaFuncionarios = await User.findAll({ where: { role: { [Op.in]: ['funcionario', 'rh'] }, EmpresaId: empresaId } });
-        let funcionariosParaProcessar = funcIdSelecionado !== 'todos' ? listaFuncionarios.filter(f => f.id == funcIdSelecionado) : listaFuncionarios;
+        const { funcionariosParaProcessar, registros, ferias } =
+            await carregarDadosPeriodo(empresaId, funcIdSelecionado, dataInicio, dataFim);
 
-        const ids = funcionariosParaProcessar.map(u => u.id);
-        const dtInicio = new Date(`${dataInicio}T00:00:00-03:00`);
-        const dtFim = new Date(`${dataFim}T23:59:59-03:00`);
+        const faltas = jornadaService.gerarRelatorioFaltas({
+            funcionarios: funcionariosParaProcessar,
+            registros,
+            ferias,
+            dataInicio,
+            dataFim
+        });
 
-        const [registros, ferias] = await Promise.all([
-            RegistroPonto.findAll({ where: { UserId: ids, timestamp: { [Op.between]: [dtInicio, dtFim] } } }),
-            Ferias.findAll({ where: { UserId: ids } })
-        ]);
-
-        const faltas = [];
-        let dataAtualLoop = new Date(dtInicio);
-
-        while (dataAtualLoop <= dtFim) {
-            const diaSemana = dataAtualLoop.getDay();
-            const dataStr = dataAtualLoop.toISOString().split('T')[0];
-
-            for (const func of funcionariosParaProcessar) {
-                const diasTrabalhoFunc = func.diasTrabalho || '1,2,3,4,5';
-                if (!diasTrabalhoFunc.includes(diaSemana.toString())) continue;
-
-                const feriasFunc = ferias.some(f => {
-                    const i = new Date(f.dataInicio + 'T00:00:00-03:00');
-                    const final = new Date(f.dataFim + 'T23:59:59-03:00');
-                    return dataAtualLoop >= i && dataAtualLoop <= final;
-                });
-                if (feriasFunc) continue;
-
-                const temPonto = registros.some(r => r.UserId === func.id && new Date(r.timestamp).toISOString().split('T')[0] === dataStr);
-                if (!temPonto) faltas.push({ nome: func.nome, data: dataAtualLoop.toLocaleDateString('pt-BR') });
-            }
-            dataAtualLoop.setDate(dataAtualLoop.getDate() + 1);
-        }
-
-        const csv = "\uFEFF" + "Funcionario,Data da Falta\n" + faltas.map(f => `"${f.nome}",${f.data}`).join('\n');
+        const escaparCsv = (valor) => {
+            const texto = String(valor || '').replace(/"/g, '""');
+            return /^[=+\-@\t\r]/.test(texto) ? `"'${texto}"` : `"${texto}"`;
+        };
+        const csv = "\uFEFF" + "Funcionario,Data da Falta\n" + faltas.map(f => `${escaparCsv(f.nome)},${f.dataBr}`).join('\n');
         res.setHeader('Content-Type', 'text/csv');
         res.setHeader('Content-Disposition', `attachment; filename="faltas_${dataInicio}_${dataFim}.csv"`);
         res.send(Buffer.from(csv));
@@ -478,96 +679,43 @@ exports.renderFolhaPonto = async (req, res) => {
     try {
         const { empresaId } = req.session;
         const { dataInicio, dataFim, funcionarioId } = req.query;
+        const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
 
-        const listaFuncionarios = await User.findAll({ where: { role: { [Op.in]: ['funcionario', 'rh'] }, EmpresaId: empresaId }, order: [['nome', 'ASC']] });
-        if (!funcionarioId) return res.render('folha_ponto_semanal', { relatorioAgrupado: null, listaFuncionarios, dataInicioSelecionada: dataInicio || '', dataFimSelecionada: dataFim || '', funcionarioIdSelecionado: null });
-
-        const dataInicioObj = new Date(`${dataInicio}T00:00:00-03:00`);
-        const dataFimObj = new Date(`${dataFim}T23:59:59-03:00`);
-
-        let funcionariosParaProcessar = funcionarioId === 'todos' ? listaFuncionarios : listaFuncionarios.filter(f => f.id == funcionarioId);
-        const ids = funcionariosParaProcessar.map(f => f.id);
-
-        const [registros, ferias, configAlmoco] = await Promise.all([
-            RegistroPonto.findAll({ where: { UserId: ids, timestamp: { [Op.between]: [dataInicioObj, dataFimObj] } }, order: [['timestamp', 'ASC']] }),
-            Ferias.findAll({ where: { UserId: ids } }),
-            Configuracao.findOne({ where: { chave: 'duracao_almoco_minutos', EmpresaId: empresaId } })
-        ]);
-        const duracaoAlmoco = configAlmoco ? parseInt(configAlmoco.valor) : 60;
-
-        const relatorioAgrupado = [];
-
-        for (const func of funcionariosParaProcessar) {
-            const dadosFunc = { id: func.id, nome: func.nome, semanas: [] };
-            let semanaAtual = {};
-            let dataLoop = new Date(dataInicioObj);
-            const diasTrabalhoFunc = func.diasTrabalho || '1,2,3,4,5';
-
-            while (dataLoop <= dataFimObj) {
-                const diaSemana = dataLoop.getDay();
-                const diaStr = dataLoop.toISOString().split('T')[0];
-
-                if (diasTrabalhoFunc.includes(diaSemana.toString())) {
-                    const regsDia = registros.filter(r => r.UserId === func.id && new Date(r.timestamp).toISOString().split('T')[0] === diaStr);
-                    const diaInfo = { data: new Date(dataLoop), registros: regsDia, horasTrabalhadas: '00h 00m', saldoHoras: '', observacao: '' };
-
-                    const emFerias = ferias.some(f => {
-                        const i = new Date(f.dataInicio + 'T00:00:00-03:00');
-                        const final = new Date(f.dataFim + 'T23:59:59-03:00');
-                        const dNorm = new Date(diaStr + 'T00:00:00-03:00');
-                        return dNorm >= i && dNorm <= final;
-                    });
-
-                    if (emFerias) { diaInfo.observacao = 'Férias'; diaInfo.saldoHoras = '-'; diaInfo.horasTrabalhadas = '-'; }
-                    else if (regsDia.length === 0) {
-                        diaInfo.observacao = 'Falta'; diaInfo.horasTrabalhadas = 'Falta';
-                        try {
-                            const exp = getHorarioExpediente(func, dataLoop);
-                            const [hE, mE] = exp.entrada.split(':').map(Number);
-                            const [hS, mS] = exp.saida.split(':').map(Number);
-                            const jornadaMin = ((hS - hE) * 60) + (mS - mE) - duracaoAlmoco;
-                            const hSaldo = Math.floor(jornadaMin / 60).toString().padStart(2, '0');
-                            const mSaldo = (jornadaMin % 60).toString().padStart(2, '0');
-                            diaInfo.saldoHoras = `-${hSaldo}h ${mSaldo}m`;
-                        } catch { diaInfo.saldoHoras = '-'; }
-                    } else {
-                        diaInfo.horasTrabalhadas = calcularHorasTrabalhadas(regsDia);
-                        if (!diaInfo.horasTrabalhadas.includes('Jornada em aberto') && !diaInfo.horasTrabalhadas.includes('(parcial)')) {
-                            try {
-                                const exp = getHorarioExpediente(func, dataLoop);
-                                const [hE, mE] = exp.entrada.split(':').map(Number);
-                                const [hS, mS] = exp.saida.split(':').map(Number);
-                                const jornadaMin = ((hS - hE) * 60) + (mS - mE) - duracaoAlmoco;
-                                const match = diaInfo.horasTrabalhadas.match(/(\d{2})h (\d{2})m/);
-                                if (match) {
-                                    const hT = parseInt(match[1]), mT = parseInt(match[2]);
-                                    const tMin = (hT * 60) + mT;
-                                    const sMin = tMin - jornadaMin;
-                                    const sig = sMin >= 0 ? '+' : '-';
-                                    const hSald = Math.floor(Math.abs(sMin) / 60).toString().padStart(2, '0');
-                                    const mSald = (Math.abs(sMin) % 60).toString().padStart(2, '0');
-                                    diaInfo.saldoHoras = `${sig}${hSald}h ${mSald}m`;
-                                } else diaInfo.saldoHoras = 'Erro';
-                            } catch { diaInfo.saldoHoras = 'Erro'; }
-                        } else diaInfo.saldoHoras = '-';
-                    }
-                    const diasArr = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
-                    semanaAtual[diasArr[diaSemana]] = diaInfo;
-                }
-
-                if (diaSemana === 6 || diaStr === dataFim) {
-                    if (Object.keys(semanaAtual).length > 0) {
-                        semanaAtual.dataInicioSemana = Object.values(semanaAtual)[0]?.data;
-                        dadosFunc.semanas.push(semanaAtual);
-                    }
-                    semanaAtual = {};
-                }
-                dataLoop.setDate(dataLoop.getDate() + 1);
-            }
-            dadosFunc.semanas.sort((a, b) => (a.dataInicioSemana || 0) - (b.dataInicioSemana || 0));
-            relatorioAgrupado.push(dadosFunc);
+        if (!funcionarioId || !dataInicio || !dataFim) {
+            const listaFuncionarios = await prisma.user.findMany({
+                where: { role: { in: ['funcionario', 'rh'] }, empresaId },
+                orderBy: { nome: 'asc' }
+            });
+            return res.render('folha_ponto_semanal', {
+                relatorioAgrupado: null,
+                listaFuncionarios,
+                empresa,
+                dataInicioSelecionada: dataInicio || '',
+                dataFimSelecionada: dataFim || '',
+                funcionarioIdSelecionado: null
+            });
         }
-        res.render('folha_ponto_semanal', { relatorioAgrupado, listaFuncionarios, dataInicioSelecionada: dataInicio, dataFimSelecionada: dataFim, funcionarioIdSelecionado: funcionarioId });
+
+        const { listaFuncionarios, funcionariosParaProcessar, registros, ferias, duracaoAlmoco } =
+            await carregarDadosPeriodo(empresaId, funcionarioId, dataInicio, dataFim);
+
+        const relatorioAgrupado = jornadaService.gerarFolhaPontoEquipe({
+            funcionarios: funcionariosParaProcessar,
+            registros,
+            ferias,
+            dataInicio,
+            dataFim,
+            duracaoAlmoco
+        });
+
+        res.render('folha_ponto_semanal', {
+            relatorioAgrupado,
+            listaFuncionarios,
+            empresa,
+            dataInicioSelecionada: dataInicio,
+            dataFimSelecionada: dataFim,
+            funcionarioIdSelecionado: funcionarioId
+        });
     } catch (error) { res.status(500).send("Erro."); }
 };
 
@@ -575,54 +723,31 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
     try {
         const { empresaId } = req.session;
         const { dataInicio, dataFim, funcionarioId } = req.query;
+        if (!dataInicio || !dataFim) return res.status(400).send("Datas obrigatórias.");
 
-        const listaFuncionarios = await User.findAll({ where: { role: { [Op.in]: ['funcionario', 'rh'] }, EmpresaId: empresaId } });
-        let funcionariosParaProcessar = funcionarioId === 'todos' ? listaFuncionarios : listaFuncionarios.filter(u => u.id == funcionarioId);
+        const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
+        const planoAtual = empresa && empresa.plano ? empresa.plano.toLowerCase() : 'starter';
+        const podeExportarPdf = (empresa && empresa.id === 1) || ['pro', 'enterprise'].includes(planoAtual);
 
-        const ids = funcionariosParaProcessar.map(f => f.id);
-        const [registros, ferias, configAlmoco, empresa] = await Promise.all([
-            RegistroPonto.findAll({ where: { UserId: ids, timestamp: { [Op.between]: [new Date(dataInicio + 'T00:00:00-03:00'), new Date(dataFim + 'T23:59:59-03:00')] } }, order: [['timestamp', 'ASC']] }),
-            Ferias.findAll({ where: { UserId: ids } }),
-            Configuracao.findOne({ where: { chave: 'duracao_almoco_minutos', EmpresaId: empresaId } }),
-            Empresa.findByPk(empresaId)
-        ]);
-        const duracaoAlmoco = configAlmoco ? parseInt(configAlmoco.valor) : 60;
-
-        const relatorioAgrupado = [];
-        for (const func of funcionariosParaProcessar) {
-            const dadosFunc = { id: func.id, nome: func.nome, semanas: [] };
-            let semanaAtual = {};
-            let dataLoop = new Date(dataInicio + 'T00:00:00-03:00');
-            const dataFimObj = new Date(dataFim + 'T23:59:59-03:00');
-            const diasTrabalhoFunc = func.diasTrabalho || '1,2,3,4,5';
-
-            while (dataLoop <= dataFimObj) {
-                const diaSemana = dataLoop.getDay();
-                const diaStr = dataLoop.toISOString().split('T')[0];
-
-                if (diasTrabalhoFunc.includes(diaSemana.toString())) {
-                    const regsDia = registros.filter(r => r.UserId === func.id && new Date(r.timestamp).toISOString().split('T')[0] === diaStr);
-                    const diaInfo = { data: new Date(dataLoop), registros: regsDia, horasTrabalhadas: '00h 00m', saldoHoras: '', observacao: '' };
-                    const emFerias = ferias.some(f => { const i = new Date(f.dataInicio); const final = new Date(f.dataFim); const d = new Date(diaStr); return d >= i && d <= final; });
-                    if (emFerias) { diaInfo.observacao = 'Férias'; diaInfo.horasTrabalhadas = '-'; diaInfo.saldoHoras = '-'; }
-                    else if (regsDia.length === 0) { diaInfo.observacao = 'Falta'; diaInfo.horasTrabalhadas = 'Falta'; diaInfo.saldoHoras = '-'; }
-                    else { diaInfo.horasTrabalhadas = calcularHorasTrabalhadas(regsDia); diaInfo.saldoHoras = '-'; }
-                    const diasArr = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
-                    semanaAtual[diasArr[diaSemana]] = diaInfo;
-                }
-
-                if (diaSemana === 6 || diaStr === dataFim) {
-                    if (Object.keys(semanaAtual).length > 0) {
-                        semanaAtual.dataInicioSemana = Object.values(semanaAtual)[0]?.data;
-                        dadosFunc.semanas.push(semanaAtual);
-                    }
-                    semanaAtual = {};
-                }
-                dataLoop.setDate(dataLoop.getDate() + 1);
-            }
-            dadosFunc.semanas.sort((a, b) => (a.dataInicioSemana || 0) - (b.dataInicioSemana || 0));
-            relatorioAgrupado.push(dadosFunc);
+        if (!podeExportarPdf) {
+            return res.status(403).render('erro_generico', {
+                titulo: 'Recurso do Plano Profissional',
+                mensagem: 'O seu plano atual não contempla a exportação da folha de ponto em PDF. Faça o upgrade para o plano Profissional ou Enterprise para liberar este recurso.',
+                voltarLink: '/planos'
+            });
         }
+
+        const { funcionariosParaProcessar, registros, ferias, duracaoAlmoco } =
+            await carregarDadosPeriodo(empresaId, funcionarioId, dataInicio, dataFim);
+
+        const relatorioAgrupado = jornadaService.gerarFolhaPontoEquipe({
+            funcionarios: funcionariosParaProcessar,
+            registros,
+            ferias,
+            dataInicio,
+            dataFim,
+            duracaoAlmoco
+        });
 
         let logoBase64 = null;
         if (empresa && empresa.logoPath) {
@@ -641,7 +766,12 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
             }
         }
 
-        const html = await ejs.renderFile(path.join(__dirname, '..', 'views', 'espelho_ponto_pdf.ejs'), { relatorioAgrupado, dataInicio, dataFim, empresa: { nome: empresa ? empresa.nome : '', cnpj: empresa ? empresa.cnpj : '', logoBase64 } });
+        const html = await ejs.renderFile(path.join(__dirname, '..', 'views', 'espelho_ponto_pdf.ejs'), {
+            relatorioAgrupado,
+            dataInicio,
+            dataFim,
+            empresa: { nome: empresa ? empresa.nome : '', cnpj: empresa ? empresa.cnpj : '', logoBase64 }
+        });
         if (!puppeteer) throw new Error("Puppeteer não carregado.");
         const browser = await puppeteer.launch({ ...chromiumArgs, args: [...(chromiumArgs.args || []), '--no-sandbox', '--disable-setuid-sandbox'] });
         const page = await browser.newPage();

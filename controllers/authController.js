@@ -1,86 +1,91 @@
-const { User } = require('../models/db');
+const prisma = require('../config/prisma');
 const bcrypt = require('bcryptjs');
 
-// ==========================================
-// RENDERIZAR AS TELAS DE LOGIN
-// ==========================================
 exports.renderLoginFuncionario = (req, res) => {
     res.render('login', { error: req.query.erro, query: req.query });
 };
 
 exports.renderLoginRH = (req, res) => {
-    res.render('rh_login', { error: req.query.erro, query: req.query });
+    res.redirect('/login');
 };
 
-// ==========================================
-// PROCESSAR O LOGIN (INTELIGÊNCIA DE ROTEAMENTO)
-// ==========================================
 exports.loginFuncionario = async (req, res) => {
-    await processarLogin(req, res, 'login');
+    await processarLogin(req, res);
 };
 
 exports.loginRH = async (req, res) => {
-    await processarLogin(req, res, 'rh_login');
+    await processarLogin(req, res);
 };
 
-// Função central que processa qualquer login e joga o usuário pro lugar certo
-async function processarLogin(req, res, telaOrigem) {
-    try {
-        const { email, senha } = req.body;
+function empresaPrecisaRenovar(empresa) {
+    if (!empresa || empresa.id === 1) return false;
+    if (!empresa.ativo || !empresa.dataVencimento) return true;
+    return new Date() > new Date(empresa.dataVencimento);
+}
 
-        // 1. Busca o usuário E a Empresa dele
-        const { Empresa } = require('../models/db'); // Garante que a Empresa está importada
-        const user = await User.findOne({
-            where: { email },
-            include: [{ model: Empresa }] // Traz os dados da empresa junto!
+function regenerarSessao(req, user) {
+    return new Promise((resolve, reject) => {
+        req.session.regenerate((err) => {
+            if (err) return reject(err);
+            req.session.userId = user.id;
+            req.session.userRole = user.role;
+            req.session.empresaId = user.empresaId;
+            req.session.save((saveErr) => (saveErr ? reject(saveErr) : resolve()));
+        });
+    });
+}
+
+async function processarLogin(req, res) {
+    try {
+        const emailNormalizado = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const senha = typeof req.body.senha === 'string' ? req.body.senha : '';
+
+        if (!emailNormalizado || !senha) {
+            return res.render('login', { error: 'E-mail e senha são obrigatórios.' });
+        }
+
+        const user = await prisma.user.findUnique({
+            where: { email: emailNormalizado },
+            include: { empresa: true }
         });
 
-        // 2. Se não achar ou a senha não bater
         if (!user || !(await bcrypt.compare(senha, user.senha))) {
-            return res.render(telaOrigem, { error: 'E-mail ou senha incorretos.' });
+            return res.render('login', { error: 'E-mail ou senha incorretos.' });
         }
 
-        // 🛑 A TRAVA NOVA: Se a empresa não estiver ativa, bloqueia na hora!
-        if (user.Empresa && !user.Empresa.ativo) {
-            return res.render(telaOrigem, { error: 'O acesso da sua empresa está suspenso. Procure o seu RH.' });
+        if (user.role === 'funcionario' && empresaPrecisaRenovar(user.empresa)) {
+            return res.render('login', { error: 'O acesso da sua empresa está suspenso. Procure o seu RH.' });
         }
 
-        // 3. Cria a sessão
-        req.session.userId = user.id;
-        req.session.userRole = user.role;
-        req.session.empresaId = user.EmpresaId;
+        await regenerarSessao(req, user);
 
-        // 4. Redirecionamento
-        if (user.role === 'funcionario') {
-            return res.redirect('/dashboard');
-        } else if (user.role === 'rh') {
-            return res.redirect('/rh/dashboard');
-        } else if (user.role === 'superadmin') {
+        if (user.role === 'superadmin') {
             return res.redirect('/superadmin/dashboard');
         }
 
+        if (user.role === 'rh') {
+            if (empresaPrecisaRenovar(user.empresa)) {
+                return res.redirect('/planos?erro=assinatura_pendente');
+            }
+            return res.redirect('/rh/dashboard');
+        }
+
+        return res.redirect('/dashboard');
     } catch (error) {
         console.error("Erro interno no login:", error);
-        res.render(telaOrigem, { error: 'Erro interno do servidor. Tente novamente.' });
+        res.render('login', { error: 'Erro interno do servidor. Tente novamente.' });
     }
 }
 
-// ==========================================
-// LOGOUT
-// ==========================================
 exports.logout = (req, res) => {
     req.session.destroy(() => {
         res.redirect('/login');
     });
 };
 
-// ==========================================
-// POLÍTICA DE PRIVACIDADE E LGPD
-// ==========================================
 exports.renderTermos = async (req, res) => {
     try {
-        const user = await User.findByPk(req.session.userId);
-        // Se ele já aceitou e tentou forçar a rota pela URL, manda ele de volta pro dashboard
+        const user = await prisma.user.findUnique({ where: { id: req.session.userId } });
         if (user && user.termosAceitos) {
             return res.redirect(req.session.userRole === 'funcionario' ? '/dashboard' : '/rh/dashboard');
         }
@@ -93,7 +98,10 @@ exports.renderTermos = async (req, res) => {
 
 exports.aceitarTermos = async (req, res) => {
     try {
-        await User.update({ termosAceitos: true }, { where: { id: req.session.userId } });
+        await prisma.user.update({
+            where: { id: req.session.userId },
+            data: { termosAceitos: true }
+        });
         res.redirect(req.session.userRole === 'funcionario' ? '/dashboard' : '/rh/dashboard');
     } catch (error) {
         console.error("Erro ao aceitar termos:", error);

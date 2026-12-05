@@ -1,0 +1,143 @@
+<style>
+    .chronos-modal-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.58);
+        backdrop-filter: blur(2px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        z-index: 2000;
+    }
+    .chronos-modal-overlay.is-open {
+        display: flex;
+    }
+    .chronos-modal-card {
+        background: #ffffff;
+        width: 100%;
+        max-width: 440px;
+        border-radius: 12px;
+        box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22);
+        border: 1px solid #e2e8f0;
+        overflow: hidden;
+        animation: chronosModalIn 0.16s ease-out;
+    }
+    @keyframes chronosModalIn {
+        from { opacity: 0; transform: translateY(8px) scale(0.98); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+</style>
+
+<div id="chronosModalOverlay" class="chronos-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="chronosModalTitulo">
+    <div class="chronos-modal-card">
+        <div class="p-4 border-bottom bg-light d-flex justify-content-between align-items-center">
+            <h6 id="chronosModalTitulo" class="fw-bold text-dark mb-0">Confirmação</h6>
+            <button type="button" id="chronosModalClose" class="btn-close" aria-label="Fechar"></button>
+        </div>
+        <div class="p-4">
+            <p id="chronosModalMensagem" class="text-secondary mb-0"></p>
+        </div>
+        <div class="px-4 pb-4 d-flex justify-content-end gap-2">
+            <button type="button" id="chronosModalCancelar" class="btn btn-light border fw-semibold px-3">Cancelar</button>
+            <button type="button" id="chronosModalConfirmar" class="btn btn-primary fw-semibold px-3">Confirmar</button>
+            <a id="chronosModalCta" href="/planos" class="btn btn-primary fw-semibold px-3 d-none">Ver Planos</a>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        const overlay = document.getElementById('chronosModalOverlay');
+        const tituloEl = document.getElementById('chronosModalTitulo');
+        const msgEl = document.getElementById('chronosModalMensagem');
+        const btnClose = document.getElementById('chronosModalClose');
+        const btnCancelar = document.getElementById('chronosModalCancelar');
+        const btnConfirmar = document.getElementById('chronosModalConfirmar');
+        const btnCta = document.getElementById('chronosModalCta');
+
+        let resolverAtual = null;
+
+        function fechar(resultado) {
+            overlay.classList.remove('is-open');
+            if (resolverAtual) {
+                const resolver = resolverAtual;
+                resolverAtual = null;
+                resolver(resultado);
+            }
+        }
+
+        btnClose.addEventListener('click', () => fechar(false));
+        btnCancelar.addEventListener('click', () => fechar(false));
+        btnConfirmar.addEventListener('click', () => fechar(true));
+
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) fechar(false);
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && overlay.classList.contains('is-open')) {
+                fechar(false);
+            }
+        });
+
+        window.chronosModal = {
+            confirmar({ titulo = 'Confirmar ação', mensagem = '', textoConfirmar = 'Confirmar', textoCancelar = 'Cancelar', classeConfirmar = 'btn-primary' }) {
+                tituloEl.textContent = titulo;
+                msgEl.textContent = mensagem;
+                btnCancelar.textContent = textoCancelar;
+                btnConfirmar.textContent = textoConfirmar;
+                btnConfirmar.className = `btn fw-semibold px-3 ${classeConfirmar}`;
+                btnConfirmar.classList.remove('d-none');
+                btnCta.classList.add('d-none');
+                overlay.classList.add('is-open');
+                btnConfirmar.focus();
+
+                return new Promise((resolve) => {
+                    resolverAtual = resolve;
+                });
+            },
+            aviso({ titulo = 'Aviso', mensagem = '', textoFechar = 'Fechar', ctaLabel = '', ctaHref = '/planos' }) {
+                tituloEl.textContent = titulo;
+                msgEl.textContent = mensagem;
+                btnCancelar.textContent = textoFechar;
+                btnConfirmar.classList.add('d-none');
+                if (ctaLabel) {
+                    btnCta.textContent = ctaLabel;
+                    btnCta.href = ctaHref;
+                    btnCta.classList.remove('d-none');
+                } else {
+                    btnCta.classList.add('d-none');
+                }
+                overlay.classList.add('is-open');
+                (ctaLabel ? btnCta : btnCancelar).focus();
+
+                return new Promise((resolve) => {
+                    resolverAtual = resolve;
+                });
+            }
+        };
+
+        document.addEventListener('submit', async function (event) {
+            const form = event.target;
+            if (!form || !form.dataset || !form.dataset.confirm) return;
+            if (form.dataset.confirmed === 'true') {
+                delete form.dataset.confirmed;
+                return;
+            }
+            event.preventDefault();
+
+            const confirmado = await window.chronosModal.confirmar({
+                titulo: form.dataset.confirmTitle || 'Confirmar ação',
+                mensagem: form.dataset.confirm,
+                textoConfirmar: form.dataset.confirmBtn || 'Confirmar',
+                classeConfirmar: form.dataset.confirmClass || 'btn-danger'
+            });
+
+            if (confirmado) {
+                form.dataset.confirmed = 'true';
+                form.submit();
+            }
+        });
+    })();
+</script>

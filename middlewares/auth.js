@@ -1,12 +1,32 @@
-// =================================================================
-// MIDDLEWARES DE SEGURANÇA E AUTENTICAÇÃO
-// Arquivo: middlewares/auth.js
-// =================================================================
+const { BlockList, isIP } = require('net');
+const prisma = require('../config/prisma');
 
-// Importamos os modelos necessários do nosso novo arquivo de base de dados
-const { User, Empresa, Configuracao } = require('../models/db');
+function construirBlockList(configValor) {
+    const blockList = new BlockList();
+    const entradas = configValor
+        .split(/[\n,]+/)
+        .map(item => item.trim().replace(/^::ffff:/, ''))
+        .filter(Boolean);
 
-// --- 1. VERIFICAÇÃO DE SESSÃO BÁSICA ---
+    for (const entrada of entradas) {
+        if (entrada.includes('/')) {
+            const [rede, prefixoStr] = entrada.split('/');
+            const tipo = isIP(rede);
+            const prefixo = Number(prefixoStr);
+            const maxPrefixo = tipo === 6 ? 128 : 32;
+            if (tipo && Number.isInteger(prefixo) && prefixo >= 0 && prefixo <= maxPrefixo) {
+                blockList.addSubnet(rede, prefixo, tipo === 6 ? 'ipv6' : 'ipv4');
+            }
+        } else {
+            const tipo = isIP(entrada);
+            if (tipo) {
+                blockList.addAddress(entrada, tipo === 6 ? 'ipv6' : 'ipv4');
+            }
+        }
+    }
+    return blockList;
+}
+
 function checarAutenticacao(req, res, next) {
     if (req.session.userId) {
         next();
@@ -14,12 +34,12 @@ function checarAutenticacao(req, res, next) {
         res.redirect('/login');
     }
 }
+
 async function checarTermos(req, res, next) {
     try {
-        const user = await User.findByPk(req.session.userId);
+        const user = await prisma.user.findUnique({ where: { id: req.session.userId } });
         if (!user) return res.redirect('/login');
 
-        // Se o usuário ainda não aceitou os termos, joga ele para a tela da LGPD
         if (!user.termosAceitos) {
             return res.redirect('/termos');
         }
@@ -30,12 +50,14 @@ async function checarTermos(req, res, next) {
     }
 }
 
-// --- 2. AUTORIZAÇÃO DE RECURSOS HUMANOS (RH) ---
 async function checarAutorizacaoRH(req, res, next) {
     try {
-        const user = await User.findByPk(req.session.userId, { include: Empresa });
-        if (user && user.role === 'rh') {
-            if (user.EmpresaId === req.session.empresaId) {
+        const user = await prisma.user.findUnique({
+            where: { id: req.session.userId },
+            include: { empresa: true }
+        });
+        if (user && user.role === 'rh' && req.session.userRole === 'rh') {
+            if (user.empresaId && user.empresaId === req.session.empresaId) {
                 next();
             } else {
                 req.session.destroy(() => {
@@ -62,11 +84,10 @@ async function checarAutorizacaoRH(req, res, next) {
     }
 }
 
-// --- 3. AUTORIZAÇÃO DO SUPER ADMIN (SAAS) ---
 async function checarAutorizacaoSuperAdmin(req, res, next) {
     try {
-        const user = await User.findByPk(req.session.userId);
-        if (user && user.role === 'superadmin') {
+        const user = await prisma.user.findUnique({ where: { id: req.session.userId } });
+        if (user && user.role === 'superadmin' && req.session.userRole === 'superadmin') {
             next();
         } else {
             res.status(403).render('erro_generico', {
@@ -84,63 +105,45 @@ async function checarAutorizacaoSuperAdmin(req, res, next) {
     }
 }
 
-// --- 4. RESTRIÇÃO E VALIDAÇÃO POR IP ---
 async function restringirPorIP(req, res, next) {
     try {
-        console.log(`[DEBUG IP] Iniciando verificação para UserID: ${req.session.userId}`);
-
-        // 1. Tenta pegar da sessão
         let empresaId = req.session.empresaId;
 
-        // 2. AUTO-CORREÇÃO: Se não tiver na sessão, busca no Banco
         if (!empresaId && req.session.userId) {
-            console.warn("[DEBUG IP] EmpresaId não encontrado na sessão. Tentando recuperar do Banco...");
-            const user = await User.findByPk(req.session.userId);
+            const user = await prisma.user.findUnique({ where: { id: req.session.userId } });
 
-            if (user && user.EmpresaId) {
-                req.session.empresaId = user.EmpresaId; // Salva na sessão para a próxima
-                empresaId = user.EmpresaId;
-                console.log(`[DEBUG IP] Recuperado com sucesso! EmpresaId: ${empresaId}`);
-            } else {
-                console.error("[DEBUG IP] ERRO CRÍTICO: Usuário existe mas não tem Empresa vinculada no BD.");
+            if (user && user.empresaId) {
+                req.session.empresaId = user.empresaId;
+                empresaId = user.empresaId;
             }
         }
 
-        // 3. Se ainda assim não tiver empresa, falha
         if (!empresaId) {
-            console.error("[DEBUG IP] Falha total. Redirecionando para login.");
             return req.session.destroy(() => {
                 res.redirect('/login?erro=sessao_invalida_sem_empresa');
             });
         }
 
-        // 4. Busca Configuração de IP
-        const configIp = await Configuracao.findOne({
-            where: { chave: 'allowed_ips', EmpresaId: empresaId }
+        const configIp = await prisma.configuracao.findUnique({
+            where: { empresaId_chave: { empresaId, chave: 'allowed_ips' } }
         });
 
-        // Se não há configuração de IP ou está vazia, permite o acesso
         if (!configIp || !configIp.valor || configIp.valor.trim() === '') {
-            console.log("[DEBUG IP] Sem restrição de IP configurada. Acesso liberado.");
             return next();
         }
 
-        // 5. Validação do IP
-        const allowedIps = configIp.valor.split(',').map(ip => ip.trim()).filter(ip => ip);
-        const userIp = req.ip;
-        // Adiciona ::1 e 127.0.0.1 para garantir que local funcione
-        const devIps = ['::1', '127.0.0.1', '::ffff:127.0.0.1'];
+        const userIp = (req.ip || '').trim().replace(/^::ffff:/, '');
+        const userIpTipo = isIP(userIp);
+        const devIps = ['::1', '127.0.0.1'];
 
-        console.log(`[DEBUG IP] IP do Usuário: ${userIp} | IPs Permitidos: ${allowedIps.join(', ')}`);
-
+        const blockList = construirBlockList(configIp.valor);
         const isDev = process.env.NODE_ENV !== 'production';
-        const ipPermitido = allowedIps.includes(userIp);
+        const ipPermitido = Boolean(userIpTipo && blockList.check(userIp, userIpTipo === 6 ? 'ipv6' : 'ipv4'));
         const isLocalhost = devIps.includes(userIp);
 
         if (ipPermitido || (isDev && isLocalhost)) {
-            next(); // SUCESSO
+            next();
         } else {
-            console.warn(`[DEBUG IP] BLOQUEADO. IP ${userIp} não está na lista.`);
             res.status(403).render('erro_generico', {
                 titulo: 'Acesso Negado por Rede',
                 mensagem: `O registo de ponto não é permitido a partir desta localização (${userIp}).`,
@@ -157,25 +160,29 @@ async function restringirPorIP(req, res, next) {
     }
 }
 
-// --- 5. VERIFICAÇÃO DE STATUS DA EMPRESA (SAAS POR VENCIMENTO) ---
 async function checarStatusEmpresa(req, res, next) {
     try {
         const empresaId = req.session.empresaId;
-        if (!empresaId) return next(); // Sem empresa na sessão, segue o jogo
+        if (!empresaId) return next();
 
-        const empresa = await Empresa.findByPk(empresaId);
-        if (!empresa) return next();
+        const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
+        if (!empresa) {
+            return res.status(403).render('erro_generico', {
+                titulo: 'Acesso Inválido',
+                mensagem: 'Empresa não encontrada no sistema.',
+                voltarLink: '/login'
+            });
+        }
 
-        // 🛡️ IMUNIDADE DA MATRIZ: A empresa 1 (A sua) nunca é bloqueada!
+        // Empresa 1 (matriz) e imune a suspensao por vencimento de assinatura.
         if (empresa.id === 1) {
             return next();
         }
 
         const hoje = new Date();
-        const vencimento = empresa.dataVencimento ? new Date(empresa.dataVencimento) : new Date(0); // Se nulo, venceu em 1970
+        const vencimento = empresa.dataVencimento ? new Date(empresa.dataVencimento) : new Date(0);
 
-        // 🛑 LÓGICA DE BLOQUEIO (VENCIDO)
-        if (hoje > vencimento) {
+        if (!empresa.ativo || !empresa.dataVencimento || hoje > vencimento) {
             if (req.session.userRole === 'rh') {
                 return res.redirect('/planos?erro=assinatura_pendente');
             } else {
@@ -187,12 +194,10 @@ async function checarStatusEmpresa(req, res, next) {
             }
         }
 
-        // ⚠️ LÓGICA DE AVISO (FALTAM 5 DIAS OU MENOS)
         const umDiaEmMs = 1000 * 60 * 60 * 24;
         const diferencaDias = Math.ceil((vencimento - hoje) / umDiaEmMs);
 
         if (diferencaDias <= 5 && req.session.userRole === 'rh') {
-            // Cria uma variável local que o EJS vai conseguir ler em qualquer tela
             res.locals.avisoVencimento = diferencaDias;
         }
 
@@ -202,12 +207,11 @@ async function checarStatusEmpresa(req, res, next) {
     }
 }
 
-// Exportamos tudo para ser usado nas rotas
 module.exports = {
     checarAutenticacao,
     checarAutorizacaoRH,
     checarAutorizacaoSuperAdmin,
     restringirPorIP,
-    checarStatusEmpresa, // AQUI ESTÁ O GUARDIÃO EXPORTADO!
+    checarStatusEmpresa,
     checarTermos
 };

@@ -1,17 +1,22 @@
 const cron = require('node-cron');
-const { User, sequelize, Op } = require('../models/db');
+const prisma = require('../config/prisma');
 const webpush = require('web-push');
 
-// Configuração do Web Push (mesma do seu controller)
-webpush.setVapidDetails(
-    'mailto:sistemachronosapp@gmail.com',
-    process.env.VAPID_PUBLIC_KEY,
-    process.env.VAPID_PRIVATE_KEY
-);
+const publicVapidKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
+const privateVapidKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
+const webPushConfigurado = Boolean(publicVapidKey && privateVapidKey);
+
+if (webPushConfigurado) {
+    webpush.setVapidDetails(
+        'mailto:sistemachronosapp@gmail.com',
+        publicVapidKey,
+        privateVapidKey
+    );
+}
 
 // Função para enviar a notificação
 async function enviarPush(usuario, titulo, mensagem) {
-    if (!usuario.pushSubscription) return;
+    if (!webPushConfigurado || !usuario.pushSubscription) return;
     try {
         const subscription = JSON.parse(usuario.pushSubscription);
         const payload = JSON.stringify({ title: titulo, body: mensagem });
@@ -32,8 +37,8 @@ cron.schedule('*/5 * * * *', async () => {
     console.log(`[CRON] Checando lembretes para ${horarioFormatado}...`);
 
     try {
-        const usuarios = await User.findAll({ 
-            where: { pushSubscription: { [Op.ne]: null } } 
+        const usuarios = await prisma.user.findMany({
+            where: { pushSubscription: { not: null } }
         });
 
         usuarios.forEach(user => {

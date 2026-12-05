@@ -1,5 +1,5 @@
 {
-  "name": "sistema_ponto_node",
+  "name": "sistema_chronos",
   "version": "1.0.0",
   "description": "",
   "main": "server.js",
@@ -14,10 +14,7 @@
   "dependencies": {
     "@sparticuz/chromium": "^138.0.2",
     "@supabase/supabase-js": "^2.81.1",
-    "@tensorflow/tfjs": "^4.22.0",
-    "@vladmandic/face-api": "^1.7.15",
     "bcryptjs": "^3.0.2",
-    "canvas": "^3.2.3",
     "connect-pg-simple": "^10.0.0",
     "connect-sqlite3": "^0.9.16",
     "dotenv": "^17.2.2",
@@ -30,14 +27,13 @@
     "node-fetch": "^3.3.2",
     "pg": "^8.16.3",
     "puppeteer-core": "^24.19.0",
-    "sequelize": "^6.37.7",
     "sharp": "^0.34.5",
-    "sqlite3": "^6.0.1",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "@prisma/client": "5.22.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.10",
-    "puppeteer": "^24.26.0",
-    "sequelize-cli": "^6.6.5"
+    "prisma": "5.22.0",
+    "puppeteer": "^24.26.0"
   }
 }

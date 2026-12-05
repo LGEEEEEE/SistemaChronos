@@ -1,105 +1,155 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Chronos - Controle de Ponto por Reconhecimento Facial</title>
-    <link rel="shortcut icon" href="/icon.ico" type="image/x-icon">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <%- include('partials/head', { title: 'Chronos - Controle de Ponto Corporativo', includeBootstrapJs: true }) %>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #f8f9fa; }
-        .navbar-chronos { background-color: #2c3e50; }
-        .hero-section { background: linear-gradient(135deg, #2c3e50 0%, #1a252f 100%); color: white; padding: 100px 0 80px 0; }
-        .hero-title { font-size: 3.5rem; font-weight: 800; letter-spacing: -1px; margin-bottom: 20px; }
-        .hero-subtitle { font-size: 1.25rem; color: #cbd5e1; font-weight: 300; margin-bottom: 40px; line-height: 1.6; }
-        .feature-icon { font-size: 2.5rem; color: #3498db; margin-bottom: 15px; }
-        .section-title { font-weight: 800; color: #2c3e50; margin-bottom: 50px; text-align: center; }
-        .step-number { background: #3498db; color: white; width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.2rem; margin: 0 auto 15px auto; }
-        .cta-section { background-color: #3498db; color: white; padding: 80px 0; text-align: center; }
-        footer { background-color: #1a252f; color: #94a3b8; padding: 40px 0; text-align: center; font-size: 0.9rem; }
+        .hero-section {
+            background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+            color: #ffffff;
+            padding: 110px 0 80px 0;
+        }
+        .hero-title {
+            font-size: 2.75rem;
+            font-weight: 800;
+            letter-spacing: -0.03em;
+            line-height: 1.15;
+        }
+        .hero-subtitle {
+            font-size: 1.125rem;
+            color: #cbd5e1;
+            line-height: 1.6;
+        }
+        .step-number {
+            background-color: #1e293b;
+            color: #ffffff;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            margin: 0 auto 14px auto;
+        }
+        .cta-section {
+            background-color: #1e293b;
+            color: #ffffff;
+            padding: 72px 0;
+            text-align: center;
+        }
+        footer {
+            background-color: #0f172a;
+            color: #94a3b8;
+            padding: 36px 0;
+            text-align: center;
+            font-size: 0.875rem;
+        }
     </style>
 </head>
 <body>
 
-    <nav class="navbar navbar-expand-lg navbar-dark navbar-chronos shadow-sm fixed-top">
-        <div class="container">
-            <a class="navbar-brand fw-bold d-flex align-items-center" href="/">
-                <img src="/icon.ico" alt="Logo Chronos" width="30" height="30" class="d-inline-block align-text-top me-2 rounded">
-                Chronos
-            </a>
-            <div class="d-flex gap-3">
-                <a href="/login" class="btn btn-outline-light btn-sm fw-bold px-3">Bater Ponto</a>
-                <a href="/planos" class="btn btn-success btn-sm fw-bold px-3">Ver Planos</a>
-            </div>
-        </div>
-    </nav>
+    <%- include('partials/navbar', {
+        brandHref: '/',
+        fixedTop: true,
+        links: [
+            { href: '/login', label: 'Bater Ponto', className: 'btn-outline-light btn-sm fw-semibold px-3' },
+            { href: '/planos', label: 'Ver Planos', className: 'btn-light text-dark btn-sm fw-semibold px-3' }
+        ]
+    }) %>
 
-    <section class="hero-section text-center text-lg-start mt-5">
+    <section class="hero-section mt-5">
         <div class="container">
-            <div class="row align-items-center">
-                <div class="col-lg-6 mb-5 mb-lg-0">
-                    <span class="badge bg-primary px-3 py-2 rounded-pill mb-3 shadow-sm">🚀 O futuro do RH chegou</span>
-                    <h1 class="hero-title">O fim das fraudes no relógio de ponto.</h1>
-                    <p class="hero-subtitle">Substitua as máquinas antigas e os papéis por um sistema inteligente de reconhecimento facial com IA. Feito para empresas modernas.</p>
-                    <div class="d-flex flex-column flex-md-row gap-3">
-                        <a href="/planos" class="btn btn-success btn-lg fw-bold shadow">Comece Agora</a>
-                        <a href="#como-funciona" class="btn btn-outline-light btn-lg fw-bold">Como Funciona?</a>
+            <div class="row align-items-center g-5">
+                <div class="col-lg-6">
+                    <span class="badge bg-secondary text-uppercase px-3 py-2 mb-3 fw-semibold">Controle de Ponto Corporativo</span>
+                    <h1 class="hero-title mb-3">Registro de jornada seguro por reconhecimento facial.</h1>
+                    <p class="hero-subtitle mb-4">Substitua relógios físicos e controles manuais por validação facial rápida, controle por rede da empresa e espelhos de ponto prontos para auditoria.</p>
+                    <div class="d-flex flex-column flex-sm-row gap-3">
+                        <a href="/planos" class="btn btn-primary btn-lg fw-semibold px-4">Começar Agora</a>
+                        <a href="#como-funciona" class="btn btn-outline-light btn-lg fw-semibold px-4">Como Funciona</a>
                     </div>
                 </div>
-                <div class="col-lg-6 text-center">
-                    <img src="https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=1000&auto=format&fit=crop" alt="Dashboard do Sistema" class="img-fluid rounded-4 shadow-lg border border-secondary" style="opacity: 0.9;">
+                <div class="col-lg-6">
+                    <div class="card border-0 shadow-lg rounded-3 text-dark">
+                        <div class="card-header bg-white border-bottom py-3 px-4 d-flex justify-content-between align-items-center">
+                            <span class="fw-bold text-dark">Resumo Operacional</span>
+                            <span class="badge bg-success-subtle text-success border border-success-subtle">Sistema Ativo</span>
+                        </div>
+                        <div class="card-body p-4">
+                            <div class="row g-3 text-start">
+                                <div class="col-sm-6">
+                                    <div class="p-3 bg-light rounded border">
+                                        <div class="text-muted small fw-semibold text-uppercase">Biometria</div>
+                                        <div class="fw-bold fs-6 mt-1">Validação Instantânea</div>
+                                        <div class="text-muted small">Fotos não ficam armazenadas</div>
+                                    </div>
+                                </div>
+                                <div class="col-sm-6">
+                                    <div class="p-3 bg-light rounded border">
+                                        <div class="text-muted small fw-semibold text-uppercase">Rede</div>
+                                        <div class="fw-bold fs-6 mt-1">Controle por Local</div>
+                                        <div class="text-muted small">Acesso restrito à empresa</div>
+                                    </div>
+                                </div>
+                                <div class="col-12">
+                                    <div class="p-3 bg-light rounded border">
+                                        <div class="text-muted small fw-semibold text-uppercase">Relatórios</div>
+                                        <div class="fw-bold fs-6 mt-1">Espelho de Ponto em PDF e Planilha</div>
+                                        <div class="text-muted small">Cálculo automático de jornada, faltas e saldo de horas</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
     </section>
 
-    <section class="py-5 mt-4">
-        <div class="container">
-            <h2 class="section-title">Por que escolher o Chronos?</h2>
+    <section class="py-5">
+        <div class="container py-3">
+            <h2 class="fw-bold text-center text-dark mb-5">Recursos Principais</h2>
             <div class="row g-4">
-                <div class="col-md-4 text-center">
-                    <div class="card h-100 border-0 shadow-sm p-4 rounded-4">
-                        <div class="feature-icon">🤖</div>
-                        <h4 class="fw-bold text-dark">Inteligência Artificial</h4>
-                        <p class="text-muted">Nossa IA de mapeamento facial (Face-API) garante que apenas o funcionário real consiga registrar a jornada, eliminando a fraude do "bater ponto pelo amigo".</p>
+                <div class="col-md-4">
+                    <div class="card h-100 border-0 shadow-sm p-4 rounded-3">
+                        <h5 class="fw-bold text-dark mb-2">Reconhecimento Facial Seguro</h5>
+                        <p class="text-muted mb-0">A validação do colaborador ocorre em segundos, garantindo autenticidade sem armazenar imagens das batidas diárias.</p>
                     </div>
                 </div>
-                <div class="col-md-4 text-center">
-                    <div class="card h-100 border-0 shadow-sm p-4 rounded-4">
-                        <div class="feature-icon">🛡️</div>
-                        <h4 class="fw-bold text-dark">Trava de Segurança por IP</h4>
-                        <p class="text-muted">Configure o IP da sua empresa. O sistema bloqueia automaticamente qualquer tentativa de bater ponto fora do local de trabalho.</p>
+                <div class="col-md-4">
+                    <div class="card h-100 border-0 shadow-sm p-4 rounded-3">
+                        <h5 class="fw-bold text-dark mb-2">Restrição por Rede da Empresa</h5>
+                        <p class="text-muted mb-0">Defina as redes autorizadas da empresa para impedir registros fora do local de trabalho.</p>
                     </div>
                 </div>
-                <div class="col-md-4 text-center">
-                    <div class="card h-100 border-0 shadow-sm p-4 rounded-4">
-                        <div class="feature-icon">📊</div>
-                        <h4 class="fw-bold text-dark">Gestão Descomplicada</h4>
-                        <p class="text-muted">Acompanhe atrasos, emita folhas de ponto em PDF, controle férias e gerencie toda a sua equipe em um painel limpo e intuitivo.</p>
+                <div class="col-md-4">
+                    <div class="card h-100 border-0 shadow-sm p-4 rounded-3">
+                        <h5 class="fw-bold text-dark mb-2">Gestão de Jornada</h5>
+                        <p class="text-muted mb-0">Acompanhe escalas, férias, banco de horas e exporte folhas de ponto em PDF ou planilha em segundos.</p>
                     </div>
                 </div>
             </div>
         </div>
     </section>
 
-    <section id="como-funciona" class="py-5 bg-white">
-        <div class="container">
-            <h2 class="section-title">Como funciona na prática?</h2>
+    <section id="como-funciona" class="py-5 bg-white border-top border-bottom">
+        <div class="container py-3">
+            <h2 class="fw-bold text-center text-dark mb-5">Como Funciona</h2>
             <div class="row text-center g-4">
                 <div class="col-md-4">
-                    <div class="step-number shadow">1</div>
+                    <div class="step-number">1</div>
                     <h5 class="fw-bold">Crie sua Conta</h5>
-                    <p class="text-muted small">Assine um plano e cadastre a sua empresa em menos de 2 minutos.</p>
+                    <p class="text-muted small mb-0">Escolha um plano e cadastre os dados da empresa e os IPs autorizados.</p>
                 </div>
                 <div class="col-md-4">
-                    <div class="step-number shadow">2</div>
-                    <h5 class="fw-bold">Cadastre a Equipe</h5>
-                    <p class="text-muted small">Adicione os funcionários e a foto base de cada um para o treinamento da IA.</p>
+                    <div class="step-number">2</div>
+                    <h5 class="fw-bold">Cadastre os Colaboradores</h5>
+                    <p class="text-muted small mb-0">Adicione a equipe, defina escalas e registre a biometria facial de referência.</p>
                 </div>
                 <div class="col-md-4">
-                    <div class="step-number shadow">3</div>
-                    <h5 class="fw-bold">Ponto Rápido e Seguro</h5>
-                    <p class="text-muted small">O funcionário acessa o sistema, sorri para a câmera e o ponto é registrado!</p>
+                    <div class="step-number">3</div>
+                    <h5 class="fw-bold">Registre e Acompanhe</h5>
+                    <p class="text-muted small mb-0">Os colaboradores registram o ponto pelo navegador e o RH acompanha tudo em tempo real.</p>
                 </div>
             </div>
         </div>
@@ -107,19 +157,17 @@
 
     <section class="cta-section">
         <div class="container">
-            <h2 class="fw-bold mb-4 display-5 text-white">Pronto para modernizar seu RH?</h2>
-            <p class="fs-5 mb-5" style="color: #e2e8f0;">Junte-se a empresas que já simplificaram a gestão de tempo dos colaboradores.</p>
-            <a href="/planos" class="btn btn-light btn-lg fw-bold text-primary shadow-lg px-5 py-3">Ver Planos e Assinar</a>
+            <h2 class="fw-bold mb-3">Padronize o controle de ponto da sua empresa</h2>
+            <p class="text-light opacity-75 mb-4">Consulte os planos disponíveis e ative sua conta em poucos minutos.</p>
+            <a href="/planos" class="btn btn-light btn-lg fw-semibold text-dark px-5">Ver Planos</a>
         </div>
     </section>
 
     <footer>
         <div class="container">
-            <p class="mb-2">© 2026 Chronos Software. Todos os direitos reservados.</p>
-            <p class="small text-muted">Desenvolvido com foco em segurança e performance.</p>
+            <p class="mb-1">&copy; 2026 Chronos Software. Todos os direitos reservados.</p>
+            <p class="small mb-0">Controle de ponto corporativo com foco em segurança e conformidade.</p>
         </div>
     </footer>
-
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

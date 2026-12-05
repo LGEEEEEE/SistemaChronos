@@ -1,15 +1,13 @@
 const multer = require('multer');
 
-// Configura o Multer para usar a Memória RAM (Necessário para o Supabase)
+// Mantem uploads em RAM para extracao de descritores faciais sem gravacao em disco.
 const storage = multer.memoryStorage();
 
-// Cria a instância do upload com limite de tamanho (ex: 5MB para evitar sobrecarga)
-const upload = multer({ 
+const upload = multer({
     storage: storage,
     limits: {
-        fileSize: 5 * 1024 * 1024 // 5 MB
+        fileSize: 5 * 1024 * 1024
     }
 });
 
-// Exporta DIRETAMENTE a instância (é isso que resolve o seu erro!)
 module.exports = upload;

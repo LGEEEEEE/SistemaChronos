@@ -1,0 +1,31 @@
+<nav class="navbar navbar-expand-lg navbar-dark navbar-chronos shadow-sm <%= typeof fixedTop !== 'undefined' && fixedTop ? 'fixed-top' : '' %> <%= typeof extraClass !== 'undefined' ? extraClass : '' %>">
+    <div class="<%= typeof fluid !== 'undefined' && fluid ? 'container-fluid px-4' : 'container' %> <%= typeof centered !== 'undefined' && centered ? 'justify-content-center' : '' %>">
+        <a class="navbar-brand fw-bold d-flex align-items-center" href="<%= typeof brandHref !== 'undefined' ? brandHref : '/' %>">
+            <img src="/icon.ico" alt="Chronos" width="28" height="28" class="d-inline-block align-text-top me-2 rounded">
+            <span>Chronos</span>
+            <% if (typeof badge !== 'undefined' && badge) { %>
+                <span class="badge <%= typeof badgeClass !== 'undefined' ? badgeClass : 'bg-light text-dark' %> ms-2 fs-6 fw-semibold"><%= badge %></span>
+            <% } %>
+        </a>
+
+        <% if (!(typeof centered !== 'undefined' && centered)) { %>
+            <div class="d-flex align-items-center gap-2">
+                <% if (typeof links !== 'undefined' && Array.isArray(links)) { %>
+                    <% links.forEach(function(link) { %>
+                        <a href="<%= link.href %>" class="btn <%= link.className || 'btn-outline-light btn-sm fw-semibold' %>"><%= link.label %></a>
+                    <% }); %>
+                <% } %>
+
+                <% if (typeof backHref !== 'undefined' && backHref) { %>
+                    <a href="<%= backHref %>" class="btn btn-outline-light btn-sm fw-semibold"><%= typeof backLabel !== 'undefined' ? backLabel : 'Voltar' %></a>
+                <% } %>
+
+                <% if (typeof showLogout !== 'undefined' && showLogout) { %>
+                    <form action="/logout" method="POST" class="m-0">
+                        <button type="submit" class="btn btn-outline-light btn-sm fw-semibold"><%= typeof logoutLabel !== 'undefined' ? logoutLabel : 'Sair' %></button>
+                    </form>
+                <% } %>
+            </div>
+        <% } %>
+    </div>
+</nav>

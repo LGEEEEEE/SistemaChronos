@@ -1,34 +1,36 @@
 const webpush = require('web-push');
-const { User } = require('../models/db'); 
+const prisma = require('../config/prisma');
 
-// 1. Configuração do VAPID (As chaves de segurança)
-// Você vai gerar essas chaves depois e colocar no seu arquivo .env
-const publicVapidKey = process.env.VAPID_PUBLIC_KEY;
-const privateVapidKey = process.env.VAPID_PRIVATE_KEY;
+const publicVapidKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
+const privateVapidKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
+const webPushConfigurado = Boolean(publicVapidKey && privateVapidKey);
 
-// Avisa aos servidores do Google/Mozilla quem está enviando a notificação
-webpush.setVapidDetails(
-    'mailto:sistemachronosapp@gmail.com', // Coloque um e-mail válido da sua empresa
-    publicVapidKey,
-    privateVapidKey
-);
+if (webPushConfigurado) {
+    webpush.setVapidDetails(
+        'mailto:sistemachronosapp@gmail.com',
+        publicVapidKey,
+        privateVapidKey
+    );
+} else {
+    console.warn('[WebPush] VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY não configuradas. Notificações push desativadas.');
+}
 
-// 2. Rota que o Chrome do funcionário vai chamar para se inscrever
 exports.salvarInscricao = async (req, res) => {
     try {
         const subscription = req.body;
-        const userId = req.session.userId; // Pega o ID do funcionário logado
+        const userId = req.session.userId;
 
         if (!userId) {
             return res.status(401).json({ erro: 'Usuário não autenticado.' });
         }
+        if (!subscription || typeof subscription.endpoint !== 'string') {
+            return res.status(400).json({ erro: 'Dados de inscrição inválidos.' });
+        }
 
-        // Salva o objeto de inscrição (que o Chrome gerou) no banco de dados
-        // Vamos precisar criar uma coluna 'pushSubscription' na tabela User
-        await User.update(
-            { pushSubscription: JSON.stringify(subscription) }, 
-            { where: { id: userId } }
-        );
+        await prisma.user.update({
+            where: { id: userId },
+            data: { pushSubscription: JSON.stringify(subscription) }
+        });
 
         res.status(201).json({ sucesso: true, mensagem: 'Inscrição de notificação salva!' });
     } catch (error) {
@@ -37,39 +39,35 @@ exports.salvarInscricao = async (req, res) => {
     }
 };
 
-// 3. Função para disparar a notificação (Pode ser chamada pelo RH ou por um Cron Job)
 exports.dispararNotificacao = async (req, res) => {
     try {
-        const { userId, titulo, mensagem } = req.body;
-
-        const funcionario = await User.findByPk(userId);
-
-        if (!funcionario || !funcionario.pushSubscription) {
-            return res.status(404).json({ erro: 'Funcionário não habilitou as notificações no Chrome.' });
+        if (!webPushConfigurado) {
+            return res.status(503).json({ erro: 'Notificações push não configuradas no servidor.' });
         }
 
-        // Transforma a string salva no banco de volta num objeto que o web-push entende
-        const subscription = JSON.parse(funcionario.pushSubscription);
-
-        // Monta o visual da notificação que vai pular na tela
-        const payload = JSON.stringify({
-            title: titulo || 'Chronos - Lembrete de Ponto',
-            body: mensagem || 'Não se esqueça de registrar seu ponto agora!',
-            icon: '/caminho/para/sua/logo.png', // Opcional: ícone do Chronos
-            badge: '/caminho/para/seu/badge.png' // Opcional: ícone menorzinho
+        const { userId, titulo, mensagem } = req.body;
+        const funcionario = await prisma.user.findFirst({
+            where: { id: Number(userId), empresaId: req.session.empresaId }
         });
 
-        // Envia para o servidor do Chrome, que entrega pro usuário final
+        if (!funcionario || !funcionario.pushSubscription) {
+            return res.status(404).json({ erro: 'Colaborador não encontrado ou sem notificações ativadas.' });
+        }
+
+        const subscription = JSON.parse(funcionario.pushSubscription);
+
+        const payload = JSON.stringify({
+            title: titulo || 'Chronos - Lembrete de Ponto',
+            body: mensagem || 'Não se esqueça de registrar seu ponto.',
+            icon: '/icons/icon-192.png',
+            badge: '/icons/icon-192.png'
+        });
+
         await webpush.sendNotification(subscription, payload);
 
         res.status(200).json({ sucesso: true, mensagem: 'Notificação enviada!' });
-
     } catch (error) {
         console.error("Falha ao enviar push:", error);
-        if (error.statusCode === 410) {
-            // O código 410 significa que o usuário bloqueou a notificação ou limpou o cache do Chrome
-            // Idealmente, você limpa a coluna no banco aqui para não tentar enviar de novo.
-        }
         res.status(500).json({ erro: 'Falha técnica ao disparar notificação.' });
     }
 };

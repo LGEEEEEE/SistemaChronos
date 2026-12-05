@@ -1,93 +1,111 @@
-const { Empresa, User, Configuracao } = require('../models/db');
+const prisma = require('../config/prisma');
 const bcrypt = require('bcryptjs');
 
-// ==========================================
-// RENDERIZAR TELA DE CADASTRO
-// ==========================================
+function extrairIp(req) {
+    let userIp = req.ip || req.connection.remoteAddress;
+    if (userIp === '::1' || userIp === '::ffff:127.0.0.1') userIp = '127.0.0.1';
+    return userIp;
+}
+
 exports.renderCadastro = (req, res) => {
-    // Se o usuário já estiver logado como RH, não faz sentido ele criar outra empresa
     if (req.session.userId && req.session.userRole === 'rh') {
         return res.redirect('/planos');
     }
-    
-    // Pega o IP do usuário para preencher o campo de sugestão de segurança
-    let userIp = req.ip || req.connection.remoteAddress;
-    if (userIp === '::1' || userIp === '::ffff:127.0.0.1') userIp = '127.0.0.1';
 
-    res.render('empresa_cadastro', { 
-        userIp,
+    res.render('empresa_cadastro', {
+        userIp: extrairIp(req),
         error: null,
-        formData: {} // Garante que o form comece vazio
+        formData: {}
     });
 };
 
-// ==========================================
-// PROCESSAR O CADASTRO (EMPRESA + RH)
-// ==========================================
 exports.cadastrarEmpresa = async (req, res) => {
-    const { nomeEmpresa, cnpj, allowedIps, nomeAdmin, emailAdmin, senhaAdmin } = req.body;
+    const nomeEmpresa = typeof req.body.nomeEmpresa === 'string' ? req.body.nomeEmpresa.trim() : '';
+    const cnpj = typeof req.body.cnpj === 'string' ? req.body.cnpj.trim() : '';
+    const allowedIps = typeof req.body.allowedIps === 'string' ? req.body.allowedIps.trim() : '';
+    const nomeAdmin = typeof req.body.nomeAdmin === 'string' ? req.body.nomeAdmin.trim() : '';
+    const emailAdmin = typeof req.body.emailAdmin === 'string' ? req.body.emailAdmin.trim().toLowerCase() : '';
+    const senhaAdmin = typeof req.body.senhaAdmin === 'string' ? req.body.senhaAdmin : '';
+
+    if (!nomeEmpresa || !nomeAdmin || !emailAdmin || senhaAdmin.length < 6) {
+        return res.status(400).render('empresa_cadastro', {
+            userIp: extrairIp(req),
+            error: 'Preencha todos os campos obrigatórios. A senha deve ter ao menos 6 caracteres.',
+            formData: req.body
+        });
+    }
 
     try {
-        // 1. Verifica se o email já existe no sistema para evitar duplicidade
-        const adminExistente = await User.findOne({ where: { email: emailAdmin } });
+        const adminExistente = await prisma.user.findUnique({ where: { email: emailAdmin } });
         if (adminExistente) {
-            let userIp = req.ip || req.connection.remoteAddress;
-            if (userIp === '::1' || userIp === '::ffff:127.0.0.1') userIp = '127.0.0.1';
-            
-            return res.render('empresa_cadastro', { 
-                userIp,
+            return res.render('empresa_cadastro', {
+                userIp: extrairIp(req),
                 error: 'Este e-mail já está em uso por outro administrador. Faça login ou use outro e-mail.',
-                formData: req.body // Devolve os dados para o usuário não ter que digitar tudo de novo
+                formData: req.body
             });
         }
 
-        // 2. Cria a Empresa no banco de dados
-        // 'ativo' começa como false e 'dataVencimento' como null (esperando o pagamento)
-        const novaEmpresa = await Empresa.create({
-            nome: nomeEmpresa,
-            cnpj: cnpj || null,
-            ativo: false,
-            dataVencimento: null 
-        });
-
-        // 3. Salva a configuração de IPs permitidos, se o usuário preencheu
-        if (allowedIps && allowedIps.trim() !== '') {
-            await Configuracao.create({
-                chave: 'allowed_ips',
-                valor: allowedIps.trim(),
-                EmpresaId: novaEmpresa.id
-            });
-        }
-
-        // 4. Cria a senha criptografada e o Usuário Admin (RH)
         const senhaHash = await bcrypt.hash(senhaAdmin, 10);
-        
-        const novoAdmin = await User.create({
-            nome: nomeAdmin,
-            email: emailAdmin,
-            senha: senhaHash,
-            role: 'rh',
-            EmpresaId: novaEmpresa.id
+
+        const dataFimAvaliacao = new Date();
+        dataFimAvaliacao.setDate(dataFimAvaliacao.getDate() + 7);
+
+        const { novaEmpresa, novoAdmin } = await prisma.$transaction(async (tx) => {
+            const empresa = await tx.empresa.create({
+                data: {
+                    nome: nomeEmpresa,
+                    cnpj: cnpj !== '' ? cnpj : null,
+                    ativo: true,
+                    plano: 'trial',
+                    limiteFuncionarios: 5,
+                    valorMensalidade: 0,
+                    dataVencimento: dataFimAvaliacao
+                }
+            });
+
+            if (allowedIps !== '') {
+                await tx.configuracao.create({
+                    data: {
+                        chave: 'allowed_ips',
+                        valor: allowedIps,
+                        empresaId: empresa.id
+                    }
+                });
+            }
+
+            const admin = await tx.user.create({
+                data: {
+                    nome: nomeAdmin,
+                    email: emailAdmin,
+                    senha: senhaHash,
+                    role: 'rh',
+                    empresaId: empresa.id
+                }
+            });
+
+            return { novaEmpresa: empresa, novoAdmin: admin };
         });
 
-        // 5. MÁGICA DA SESSÃO: Autentica o usuário automaticamente
-        req.session.userId = novoAdmin.id;
-        req.session.empresaId = novaEmpresa.id;
-        req.session.userRole = 'rh';
+        await new Promise((resolve, reject) => {
+            req.session.regenerate((err) => {
+                if (err) return reject(err);
+                req.session.userId = novoAdmin.id;
+                req.session.empresaId = novaEmpresa.id;
+                req.session.userRole = 'rh';
+                req.session.save((saveErr) => (saveErr ? reject(saveErr) : resolve()));
+            });
+        });
 
-        // 6. O GRANDE SEGREDO DO FUNIL DE VENDAS (UX): 
-        // Redireciona para os planos com a mensagem de sucesso!
-        res.redirect('/planos?msg=conta_criada');
-
+        res.redirect('/rh/dashboard?msg=trial_ativado');
     } catch (error) {
         console.error('Erro Crítico ao cadastrar empresa:', error);
-        
-        let userIp = req.ip || req.connection.remoteAddress;
-        if (userIp === '::1' || userIp === '::ffff:127.0.0.1') userIp = '127.0.0.1';
+        const mensagem = error.code === 'P2002'
+            ? 'Este e-mail ou CNPJ já está cadastrado no sistema.'
+            : 'Ocorreu um erro interno ao criar sua conta. Verifique os dados e tente novamente.';
 
-        res.status(500).render('empresa_cadastro', { 
-            userIp,
-            error: 'Ocorreu um erro interno ao criar sua conta. Verifique os dados e tente novamente.',
+        res.status(error.code === 'P2002' ? 409 : 500).render('empresa_cadastro', {
+            userIp: extrairIp(req),
+            error: mensagem,
             formData: req.body
         });
     }

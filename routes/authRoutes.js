@@ -4,12 +4,15 @@ const authController = require('../controllers/authController');
 
 // 👇 A LINHA QUE FALTAVA (Importando o segurança do arquivo de middlewares)
 const { checarAutenticacao } = require('../middlewares/auth');
+const { criarRateLimiter } = require('../middlewares/rateLimit');
+
+const limiterAuth = criarRateLimiter({ janelaMs: 15 * 60 * 1000, maxTentativas: 20 });
 
 // Rotas de Login e Logout
 router.get('/login', authController.renderLoginFuncionario);
-router.post('/login', authController.loginFuncionario);
+router.post('/login', limiterAuth, authController.loginFuncionario);
 router.get('/rh/login', authController.renderLoginRH);
-router.post('/rh/login', authController.loginRH);
+router.post('/rh/login', limiterAuth, authController.loginRH);
 router.post('/logout', authController.logout);
 
 // ==========================================

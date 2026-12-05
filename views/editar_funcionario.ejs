@@ -1,83 +1,123 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Editar Funcionário</title>
-    <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f0f2f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
-        .edit-container { background-color: #ffffff; padding: 40px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); width: 100%; max-width: 480px; }
-        h1 { color: #333; margin-bottom: 24px; font-size: 24px; text-align: center; }
-        .form-group { margin-bottom: 20px; text-align: left; }
-        .form-group label { display: block; margin-bottom: 8px; font-weight: 600; color: #555; }
-        .form-group input { width: 100%; padding: 12px 15px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; font-size: 16px; }
-        .form-group input:focus { outline: none; border-color: #2980b9; }
-        .btn-container { display: flex; gap: 10px; margin-top: 30px; }
-        .submit-btn, .cancel-btn { flex: 1; padding: 12px; border: none; border-radius: 6px; cursor: pointer; font-size: 16px; font-weight: bold; text-decoration: none; text-align: center; }
-        .submit-btn { background-color: #2980b9; color: white; }
-        .submit-btn:hover { background-color: #3498db; }
-        .cancel-btn { background-color: #f1f1f1; color: #333; }
-        .cancel-btn:hover { background-color: #e1e1e1; }
-    </style>
+    <%- include('partials/head', { title: 'Editar Funcionário - Chronos' }) %>
 </head>
-
 <body>
-    <div class="edit-container">
-        <h1>Editar Dados do Funcionário</h1>
-        <form action="/rh/funcionario/editar/<%= funcionario.id %>" method="POST" enctype="multipart/form-data">
 
-            <div class="form-group">
-                <label for="nome">Nome do Funcionário</label>
-                <input id="nome" type="text" name="nome" value="<%= funcionario.nome %>" required>
-            </div>
+    <%- include('partials/navbar', {
+        brandHref: '/rh/dashboard',
+        badge: 'RH',
+        backHref: '/rh/dashboard',
+        backLabel: 'Voltar'
+    }) %>
 
-            <div class="form-group">
-                <label for="email">Email</label>
-                <input id="email" type="email" name="email" value="<%= funcionario.email %>" required>
-            </div>
+    <div class="container py-5">
+        <div class="row justify-content-center">
+            <div class="col-md-8 col-lg-5">
+                <div class="card shadow-sm border-0 rounded-3">
+                    <div class="card-header bg-white border-bottom text-center pt-4 pb-3">
+                        <h4 class="fw-bold text-dark mb-0">Editar Dados do Funcionário</h4>
+                    </div>
+                    <div class="card-body p-4">
+                        <form action="/rh/funcionario/editar/<%= funcionario.id %>" method="POST" enctype="multipart/form-data">
 
-            <div class="form-group">
-                <label for="senha">Nova Senha (opcional)</label>
-                <input id="senha" type="password" name="senha" placeholder="Deixe em branco para não alterar">
-            </div>
+                            <div class="mb-3">
+                                <label for="nome" class="form-label fw-semibold text-secondary small">Nome do Funcionário</label>
+                                <input id="nome" type="text" name="nome" class="form-control" value="<%= funcionario.nome %>" required>
+                            </div>
 
-            <% const diasAtuais = (funcionario.diasTrabalho || '1,2,3,4,5').split(','); %>
-            <div class="form-group" style="background-color: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #ddd;">
-                <label style="margin-bottom: 10px;">📅 Escala de Trabalho (Dias Úteis)</label>
-                <div style="display: flex; gap: 15px; flex-wrap: wrap;">
-                    <label style="font-weight: normal;"><input type="checkbox" name="diasTrabalho[]" value="0" <%= diasAtuais.includes('0') ? 'checked' : '' %>> Dom</label>
-                    <label style="font-weight: normal;"><input type="checkbox" name="diasTrabalho[]" value="1" <%= diasAtuais.includes('1') ? 'checked' : '' %>> Seg</label>
-                    <label style="font-weight: normal;"><input type="checkbox" name="diasTrabalho[]" value="2" <%= diasAtuais.includes('2') ? 'checked' : '' %>> Ter</label>
-                    <label style="font-weight: normal;"><input type="checkbox" name="diasTrabalho[]" value="3" <%= diasAtuais.includes('3') ? 'checked' : '' %>> Qua</label>
-                    <label style="font-weight: normal;"><input type="checkbox" name="diasTrabalho[]" value="4" <%= diasAtuais.includes('4') ? 'checked' : '' %>> Qui</label>
-                    <label style="font-weight: normal;"><input type="checkbox" name="diasTrabalho[]" value="5" <%= diasAtuais.includes('5') ? 'checked' : '' %>> Sex</label>
-                    <label style="font-weight: normal;"><input type="checkbox" name="diasTrabalho[]" value="6" <%= diasAtuais.includes('6') ? 'checked' : '' %>> Sáb</label>
+                            <div class="mb-3">
+                                <label for="email" class="form-label fw-semibold text-secondary small">E-mail</label>
+                                <input id="email" type="email" name="email" class="form-control" value="<%= funcionario.email %>" required>
+                            </div>
+
+                            <div class="mb-4">
+                                <label for="senha" class="form-label fw-semibold text-secondary small">Nova Senha (opcional)</label>
+                                <input id="senha" type="password" name="senha" class="form-control" placeholder="Deixe em branco para não alterar">
+                            </div>
+
+                            <% const diasAtuais = (funcionario.diasTrabalho || '1,2,3,4,5').split(','); %>
+                            <div class="mb-4 bg-light p-3 rounded border">
+                                <label class="form-label fw-semibold text-secondary small mb-2">Escala de Trabalho (Dias Úteis)</label>
+                                <div class="d-flex flex-wrap gap-3">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="diasTrabalho[]" value="0" id="edDia0" <%= diasAtuais.includes('0') ? 'checked' : '' %>>
+                                        <label class="form-check-label" for="edDia0">Dom</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="diasTrabalho[]" value="1" id="edDia1" <%= diasAtuais.includes('1') ? 'checked' : '' %>>
+                                        <label class="form-check-label" for="edDia1">Seg</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="diasTrabalho[]" value="2" id="edDia2" <%= diasAtuais.includes('2') ? 'checked' : '' %>>
+                                        <label class="form-check-label" for="edDia2">Ter</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="diasTrabalho[]" value="3" id="edDia3" <%= diasAtuais.includes('3') ? 'checked' : '' %>>
+                                        <label class="form-check-label" for="edDia3">Qua</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="diasTrabalho[]" value="4" id="edDia4" <%= diasAtuais.includes('4') ? 'checked' : '' %>>
+                                        <label class="form-check-label" for="edDia4">Qui</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="diasTrabalho[]" value="5" id="edDia5" <%= diasAtuais.includes('5') ? 'checked' : '' %>>
+                                        <label class="form-check-label" for="edDia5">Sex</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="diasTrabalho[]" value="6" id="edDia6" <%= diasAtuais.includes('6') ? 'checked' : '' %>>
+                                        <label class="form-check-label" for="edDia6">Sáb</label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="mb-4 bg-light p-3 rounded border">
+                                <label for="fotoReferencia" class="form-label fw-semibold text-dark small mb-1">Biometria Facial</label>
+                                <% if (funcionario.faceDescriptor) { %>
+                                    <p class="small text-success fw-semibold mb-2">Biometria já cadastrada. Envie uma nova foto apenas se precisar atualizar o rosto.</p>
+                                <% } else { %>
+                                    <p class="small text-danger fw-semibold mb-2">Nenhuma biometria cadastrada. O registro facial ficará indisponível até o envio de uma foto.</p>
+                                <% } %>
+                                <input id="fotoReferencia" type="file" name="fotoReferencia" accept="image/*" class="form-control form-control-sm">
+                                <div id="previewContainer" class="mt-2 d-none text-center">
+                                    <img id="previewFoto" src="" alt="Pré-visualização" class="rounded border" style="max-height: 140px; object-fit: cover;">
+                                </div>
+                            </div>
+
+                            <div class="d-flex gap-2">
+                                <a href="/rh/dashboard" class="btn btn-light border flex-fill fw-semibold">Cancelar</a>
+                                <button id="btnSalvarEdicao" class="btn btn-primary flex-fill fw-semibold" type="submit">Salvar Alterações</button>
+                            </div>
+                        </form>
+                    </div>
                 </div>
             </div>
-
-            <hr style="border: 0; height: 1px; background-color: #eee; margin: 20px 0;">
-
-            <div class="form-group">
-                <label for="fotoReferencia">Foto de Referência (Reconhecimento Facial)</label>
-                <% if (funcionario.fotoReferenciaUrl) { %>
-                    <p style="margin-top: 0; font-size: 13px; color: #27ae60;"><strong>✅ Foto já cadastrada.</strong>
-                        Envie uma nova apenas se precisar trocar.</p>
-                    <% } else { %>
-                        <p style="margin-top: 0; font-size: 13px; color: #e74c3c;"><strong>❌ Nenhuma foto
-                                cadastrada.</strong> O ponto por reconhecimento facial não vai funcionar para este
-                            funcionário.</p>
-                        <% } %>
-                            <input id="fotoReferencia" type="file" name="fotoReferencia" accept="image/*"
-                                style="padding: 10px 0; border: none;">
-            </div>
-
-            <div class="btn-container">
-                <a href="/rh/dashboard" class="cancel-btn">Cancelar</a>
-                <button class="submit-btn" type="submit">Salvar Alterações</button>
-            </div>
-        </form>
+        </div>
     </div>
-</body>
 
+    <script>
+        const fotoInput = document.getElementById('fotoReferencia');
+        const previewContainer = document.getElementById('previewContainer');
+        const previewFoto = document.getElementById('previewFoto');
+
+        fotoInput?.addEventListener('change', function () {
+            const file = this.files && this.files[0];
+            if (!file) {
+                previewContainer.classList.add('d-none');
+                return;
+            }
+            previewFoto.src = URL.createObjectURL(file);
+            previewContainer.classList.remove('d-none');
+        });
+
+        document.querySelector('form[enctype="multipart/form-data"]')?.addEventListener('submit', function () {
+            const btn = document.getElementById('btnSalvarEdicao');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Salvando...';
+            }
+        });
+    </script>
+</body>
 </html>

@@ -45,6 +45,7 @@ router.post('/rh/registro-ponto/excluir/:id', rhController.excluirRegistroPonto)
 router.get('/rh/empresa', rhController.renderEditarEmpresa);
 router.post('/rh/empresa/editar', rhController.editarEmpresa);
 router.post('/rh/empresa/logo', upload.single('logo'), rhController.atualizarLogo);
+router.post('/rh/configuracoes', rhController.salvarConfiguracoes);
 
 // ==========================================
 // Relatórios e PDF

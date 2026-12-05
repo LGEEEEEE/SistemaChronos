@@ -1,24 +1,9 @@
-require('dotenv').config(); // <-- AGORA SIM, NA LINHA 1 ABSOLUTA!
-process.env.TZ = 'America/Sao_Paulo'; // <-- A BALA DE PRATA DO FUSO HORÁRIO
-// =================================================================
-// INICIALIZAÇÃO DO SERVIDOR (ARQUITETURA MVC)
-// =================================================================
+require('dotenv').config();
+process.env.TZ = 'America/Sao_Paulo';
 
-// --- HACK PARA RODAR IA NO NODE 24 (WINDOWS) ---
-const Module = require('module');
-const originalRequire = Module.prototype.require;
-Module.prototype.require = function (request) {
-    if (request === '@tensorflow/tfjs-node') return require('@tensorflow/tfjs');
-    return originalRequire.apply(this, arguments);
-};
-
-// --- IMPORTAÇÕES GERAIS ---
 const notificacaoRoutes = require('./routes/notificacaoRoutes');
 const pagamentoRoutes = require('./routes/pagamentoRoutes');
-const tf = require('@tensorflow/tfjs');
-const faceapi = require('@vladmandic/face-api');
-const { Canvas, Image, ImageData } = require('canvas');
-faceapi.env.monkeyPatch({ Canvas, Image, ImageData });
+const faceService = require('./services/faceService');
 
 const express = require('express');
 const path = require('path');
@@ -27,8 +12,7 @@ const bcrypt = require('bcryptjs');
 const pg = require('pg');
 const PgStore = require('connect-pg-simple')(session);
 
-// --- BANCO DE DADOS E ROTAS ---
-const { sequelize, Empresa, User, Configuracao } = require('./models/db');
+const prisma = require('./config/prisma');
 const authRoutes = require('./routes/authRoutes');
 const funcionarioRoutes = require('./routes/funcionarioRoutes');
 const rhRoutes = require('./routes/rhRoutes');
@@ -38,36 +22,63 @@ const empresaRoutes = require('./routes/empresaRoutes');
 const app = express();
 const port = process.env.PORT || 3000;
 
-// =================================================================
-// CONFIGURAÇÃO DO EXPRESS E SESSÃO
-// =================================================================
+app.disable('x-powered-by');
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.set('trust proxy', true);
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self)');
+    next();
+});
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(express.json({ limit: '1mb' }));
 app.use(express.static('public'));
 
+let pgPool = null;
+
 if (process.env.NODE_ENV === 'production') {
-    const pool = new pg.Pool({
+    const usarSsl = process.env.DB_SSL === 'true' || (process.env.DATABASE_URL || '').includes('sslmode=require');
+    pgPool = new pg.Pool({
         connectionString: process.env.DATABASE_URL,
-        ssl: { rejectUnauthorized: false }
+        ssl: usarSsl ? { rejectUnauthorized: false } : false
     });
     app.use(session({
-        store: new PgStore({ pool: pool, tableName: 'session' }),
+        store: new PgStore({ pool: pgPool, tableName: 'session' }),
         secret: process.env.SESSION_SECRET || 'segredo-padrao-super-forte',
         resave: false, saveUninitialized: false,
-        cookie: { maxAge: 30 * 24 * 60 * 60 * 1000 }
+        cookie: { maxAge: 30 * 24 * 60 * 60 * 1000, httpOnly: true, sameSite: 'lax', secure: 'auto' }
     }));
 } else {
-    // 🚀 MODO DEV: Sessão na memória RAM (Apaga sozinha toda vez que você reinicia o servidor!)
     app.use(session({
         secret: 'segredo-dev',
-        resave: false, 
+        resave: false,
         saveUninitialized: false,
-        cookie: { maxAge: 24 * 60 * 60 * 1000 }
+        cookie: { maxAge: 24 * 60 * 60 * 1000, httpOnly: true, sameSite: 'lax' }
     }));
 }
+
+app.get('/health', async (req, res) => {
+    const faceStatus = faceService.getStatus();
+    try {
+        await prisma.$queryRaw`SELECT 1`;
+        const pronto = faceStatus.modelosCarregados && faceStatus.cacheCarregado;
+
+        return res.status(pronto ? 200 : 503).json({
+            status: pronto ? 'ok' : 'initializing',
+            database: 'connected',
+            faceService: faceStatus
+        });
+    } catch (error) {
+        return res.status(503).json({
+            status: 'error',
+            database: 'disconnected',
+            faceService: faceStatus
+        });
+    }
+});
 
 // =================================================================
 // LIGAÇÃO DAS ROTAS (A ordem é VITAL para o SaaS funcionar)
@@ -102,84 +113,132 @@ async function iniciarSistema() {
         const adminEmail = process.env.ADMIN_EMAIL || 'rh@empresa.com';
         const adminSenha = process.env.ADMIN_SENHA || 'senha123';
 
-        let empresa = await Empresa.findOne();
+        let empresa = await prisma.empresa.findFirst();
         if (!empresa) {
-            empresa = await Empresa.create({ nome: 'Empresa Matriz (Padrão)' });
-            await Configuracao.bulkCreate([
-                { chave: 'allowed_ips', valor: '', EmpresaId: empresa.id },
-                { chave: 'duracao_almoco_minutos', valor: '60', EmpresaId: empresa.id }
-            ]);
+            empresa = await prisma.empresa.create({
+                data: {
+                    nome: 'Empresa Matriz (Padrão)',
+                    configuracoes: {
+                        create: [
+                            { chave: 'allowed_ips', valor: '' },
+                            { chave: 'duracao_almoco_minutos', valor: '60' }
+                        ]
+                    }
+                }
+            });
         }
 
-        const [userAdmin] = await User.findOrCreate({
-            where: { email: adminEmail },
-            defaults: {
-                nome: 'Admin RH',
-                senha: await bcrypt.hash(adminSenha, 10),
-                role: 'rh',
-                EmpresaId: empresa.id
-            }
+        const userAdmin = await prisma.user.findUnique({ where: { email: adminEmail } });
+        if (!userAdmin) {
+            await prisma.user.create({
+                data: {
+                    nome: 'Admin RH',
+                    email: adminEmail,
+                    senha: await bcrypt.hash(adminSenha, 10),
+                    role: 'rh',
+                    empresaId: empresa.id
+                }
+            });
+        } else if (userAdmin.empresaId !== empresa.id) {
+            await prisma.user.update({
+                where: { id: userAdmin.id },
+                data: { empresaId: empresa.id, role: 'rh' }
+            });
+        }
+
+        const { count } = await prisma.user.updateMany({
+            where: { empresaId: null, role: 'funcionario' },
+            data: { empresaId: empresa.id }
         });
-
-        if (userAdmin.EmpresaId !== empresa.id) await userAdmin.update({ EmpresaId: empresa.id, role: 'rh' });
-
-        const [linhasAtualizadas] = await User.update(
-            { EmpresaId: empresa.id },
-            { where: { EmpresaId: null, role: 'funcionario' } }
-        );
-        if (linhasAtualizadas > 0) console.log(`[AUTO-FIX] 🚀 ${linhasAtualizadas} funcionário(s) resgatado(s)!`);
+        if (count > 0) console.log(`[AUTO-FIX] ${count} funcionário(s) resgatado(s)!`);
 
         const superAdminEmail = process.env.SUPER_ADMIN_EMAIL || 'dono@sistema.com';
         const superAdminSenha = process.env.SUPER_ADMIN_SENHA || 'dono123';
-        await User.findOrCreate({
-            where: { email: superAdminEmail },
-            defaults: {
-                nome: 'LG (Super Admin)',
-                senha: await bcrypt.hash(superAdminSenha, 10),
-                role: 'superadmin',
-                EmpresaId: empresa.id
-            }
-        });
+        const superAdmin = await prisma.user.findUnique({ where: { email: superAdminEmail } });
+        if (!superAdmin) {
+            await prisma.user.create({
+                data: {
+                    nome: 'LG (Super Admin)',
+                    email: superAdminEmail,
+                    senha: await bcrypt.hash(superAdminSenha, 10),
+                    role: 'superadmin',
+                    empresaId: empresa.id
+                }
+            });
+        }
     } catch (error) { console.error("Erro iniciarSistema:", error); }
 }
 
 async function criarTabelaDeSessaoSeNaoExistir() {
     if (process.env.NODE_ENV !== 'production') return;
-    const query = `
-    CREATE TABLE IF NOT EXISTS "session" (
-      "sid" varchar NOT NULL COLLATE "default", "sess" json NOT NULL, "expire" timestamp(6) NOT NULL
-    ) WITH (OIDS=FALSE);
-    DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'session_pkey') THEN ALTER TABLE "session" ADD CONSTRAINT "session_pkey" PRIMARY KEY ("sid"); END IF; END; $$;
-    CREATE INDEX IF NOT EXISTS "IDX_session_expire" ON "session" ("expire");
-    `;
-    try { await sequelize.query(query); } catch (error) { console.error('Erro tabela sessao:', error); }
+    try {
+        await prisma.$executeRawUnsafe(`
+            CREATE TABLE IF NOT EXISTS "session" (
+                "sid" varchar NOT NULL COLLATE "default",
+                "sess" json NOT NULL,
+                "expire" timestamp(6) NOT NULL
+            ) WITH (OIDS=FALSE)
+        `);
+        await prisma.$executeRawUnsafe(`
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'session_pkey') THEN
+                    ALTER TABLE "session" ADD CONSTRAINT "session_pkey" PRIMARY KEY ("sid");
+                END IF;
+            END $$
+        `);
+        await prisma.$executeRawUnsafe(`
+            CREATE INDEX IF NOT EXISTS "IDX_session_expire" ON "session" ("expire")
+        `);
+    } catch (error) {
+        console.error('Erro tabela sessao:', error);
+    }
 }
 
-async function carregarModelosIA() {
-    const modelsPath = path.join(__dirname, 'models');
-    console.log("Carregando modelos de IA de reconhecimento facial...");
-    await faceapi.nets.ssdMobilenetv1.loadFromDisk(modelsPath);
-    await faceapi.nets.faceLandmark68Net.loadFromDisk(modelsPath);
-    await faceapi.nets.faceRecognitionNet.loadFromDisk(modelsPath);
-    console.log("Modelos de IA carregados com sucesso!");
+let server = null;
+let encerrando = false;
+
+async function encerrarServidor(sinal) {
+    if (encerrando) return;
+    encerrando = true;
+    console.log(`[SHUTDOWN] Sinal ${sinal} recebido. Encerrando servidor...`);
+
+    const timeout = setTimeout(() => {
+        console.error('[SHUTDOWN] Timeout ao encerrar conexões. Forçando saída.');
+        process.exit(1);
+    }, 10000);
+    timeout.unref();
+
+    try {
+        if (server) {
+            await new Promise((resolve, reject) => {
+                server.close((err) => (err ? reject(err) : resolve()));
+            });
+        }
+        await prisma.$disconnect();
+        if (pgPool) {
+            await pgPool.end();
+        }
+        clearTimeout(timeout);
+        console.log('[SHUTDOWN] Servidor e conexões encerrados com segurança.');
+        process.exit(0);
+    } catch (error) {
+        console.error('[SHUTDOWN] Erro durante o encerramento:', error);
+        process.exit(1);
+    }
 }
 
-// =================================================================
-// START DO SERVIDOR
-// =================================================================
+process.on('SIGINT', () => encerrarServidor('SIGINT'));
+process.on('SIGTERM', () => encerrarServidor('SIGTERM'));
+
 (async () => {
     try {
-        // CORREÇÃO: Desliga o alter se estiver usando o SQLite local para não perder dados
-        const isProduction = process.env.NODE_ENV === 'production';
-        
-        await sequelize.sync({ alter: !isProduction });
-
-        console.log('DB Sincronizado.');
+        await prisma.$connect();
+        console.log('DB Conectado.');
         await iniciarSistema();
         await criarTabelaDeSessaoSeNaoExistir();
-        await carregarModelosIA();
-        app.listen(port, () => {
-            console.log(`🚀 Sistema rodando na porta ${port}`);
+        await faceService.carregarModelos();
+        server = app.listen(port, () => {
+            console.log(`Sistema rodando na porta ${port}`);
         });
     } catch (err) {
         console.error('Erro fatal DB:', err);

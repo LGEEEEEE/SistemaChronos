@@ -1,0 +1,95 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Empresa {
+  id                 Int            @id @default(autoincrement())
+  nome               String
+  cnpj               String?        @unique
+  logoPath           String?
+  ativo              Boolean        @default(true)
+  dataVencimento     DateTime?
+  plano              String         @default("starter")
+  limiteFuncionarios Int            @default(5)
+  valorMensalidade   Decimal        @default(49.90) @db.Decimal(10, 2)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  users              User[]
+  configuracoes      Configuracao[]
+}
+
+model User {
+  id                Int             @id @default(autoincrement())
+  nome              String
+  email             String          @unique
+  senha             String
+  role              String
+  horarioEntrada    String?         @db.VarChar(8)
+  horarioSaida      String?         @db.VarChar(8)
+  fotoReferenciaUrl String?
+  faceDescriptor    String?         @db.Text
+  termosAceitos     Boolean         @default(false)
+  diasTrabalho      String          @default("1,2,3,4,5")
+  pushSubscription  String?         @db.Text
+  empresaId         Int?
+  empresa           Empresa?        @relation(fields: [empresaId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  registrosPonto    RegistroPonto[]
+  ferias            Ferias[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([empresaId])
+}
+
+model RegistroPonto {
+  id        Int      @id @default(autoincrement())
+  timestamp DateTime @default(now())
+  tipo      String
+  fotoUrl   String?
+  latitude  String?
+  longitude String?
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, timestamp])
+}
+
+model Ferias {
+  id         Int      @id @default(autoincrement())
+  dataInicio String   @db.VarChar(10)
+  dataFim    String   @db.VarChar(10)
+  userId     Int?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Configuracao {
+  id        Int      @id @default(autoincrement())
+  chave     String
+  valor     String
+  empresaId Int
+  empresa   Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([empresaId, chave])
+}
+
+model Session {
+  sid    String   @id @db.VarChar
+  sess   Json     @db.Json
+  expire DateTime @db.Timestamp(6)
+
+  @@index([expire], map: "IDX_session_expire")
+  @@map("session")
+}

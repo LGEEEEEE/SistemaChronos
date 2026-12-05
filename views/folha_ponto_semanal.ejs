@@ -1,43 +1,34 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Folha de Ponto - Chronos</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body { background-color: #f4f6f9; }
-        .navbar-chronos { background-color: #2c3e50; }
-    </style>
+    <%- include('partials/head', { title: 'Folha de Ponto - Chronos' }) %>
 </head>
 <body>
 
-    <nav class="navbar navbar-expand-lg navbar-dark navbar-chronos shadow-sm">
-        <div class="container-fluid px-4">
-            <a class="navbar-brand fw-bold d-flex align-items-center" href="/rh/dashboard">
-                <img src="/icon.ico" alt="Logo" width="30" height="30" class="d-inline-block align-text-top me-2 rounded">
-                Chronos <span class="badge bg-light text-dark ms-2 fs-6">RH</span>
-            </a>
-            <a href="/rh/dashboard" class="btn btn-outline-light btn-sm fw-bold">← Voltar</a>
-        </div>
-    </nav>
+    <%- include('partials/navbar', {
+        brandHref: '/rh/dashboard',
+        fluid: true,
+        badge: 'RH',
+        backHref: '/rh/dashboard',
+        backLabel: 'Voltar'
+    }) %>
 
     <div class="container-fluid px-4 py-4">
-        <h2 class="fw-bold text-dark mb-4">📄 Folha de Ponto Semanal</h2>
+        <h3 class="fw-bold text-dark mb-4">Folha de Ponto Semanal</h3>
 
         <div class="card shadow-sm border-0 mb-4">
-            <div class="card-body bg-light rounded">
+            <div class="card-body bg-white rounded-3">
                 <form method="GET" class="row g-3 align-items-end">
                     <div class="col-md-3">
-                        <label class="form-label fw-bold text-secondary">De:</label>
+                        <label class="form-label fw-semibold text-secondary small">De</label>
                         <input type="date" class="form-control" name="dataInicio" value="<%= dataInicioSelecionada %>" required>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label fw-bold text-secondary">Até:</label>
+                        <label class="form-label fw-semibold text-secondary small">Até</label>
                         <input type="date" class="form-control" name="dataFim" value="<%= dataFimSelecionada %>" required>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label fw-bold text-secondary">Funcionário:</label>
+                        <label class="form-label fw-semibold text-secondary small">Funcionário</label>
                         <select name="funcionarioId" class="form-select" required>
                             <option value="">Selecione...</option>
                             <option value="todos" <%= funcionarioIdSelecionado == 'todos' ? 'selected' : '' %>>Todos os Funcionários</option>
@@ -46,19 +37,30 @@
                             <% }) %>
                         </select>
                     </div>
-                    <div class="col-md-2 d-grid gap-2">
-                        <button type="submit" class="btn btn-primary fw-bold">Filtrar</button>
+                    <div class="col-md-2 d-grid">
+                        <button type="submit" class="btn btn-primary fw-semibold">Filtrar</button>
                     </div>
                 </form>
             </div>
         </div>
 
+        <%
+            const planoAtual = typeof empresa !== 'undefined' && empresa && empresa.plano ? empresa.plano.toLowerCase() : 'starter';
+            const podeExportarPdf = (typeof empresa !== 'undefined' && empresa && empresa.id === 1) || ['pro', 'enterprise'].includes(planoAtual);
+        %>
+
         <% if (relatorioAgrupado) { %>
             <div class="text-end mb-3">
-                <a href="/rh/relatorios/folha-ponto/pdf?dataInicio=<%= dataInicioSelecionada %>&dataFim=<%= dataFimSelecionada %>&funcionarioId=<%= funcionarioIdSelecionado %>" 
-                   class="btn btn-danger fw-bold shadow-sm">
-                   📄 Baixar PDF Oficial
-                </a>
+                <% if (podeExportarPdf) { %>
+                    <a href="/rh/relatorios/folha-ponto/pdf?dataInicio=<%= dataInicioSelecionada %>&dataFim=<%= dataFimSelecionada %>&funcionarioId=<%= funcionarioIdSelecionado %>"
+                       class="btn btn-danger fw-semibold shadow-sm">
+                       Baixar PDF Oficial
+                    </a>
+                <% } else { %>
+                    <button type="button" id="btnPdfBloqueado" class="btn btn-outline-danger fw-semibold shadow-sm">
+                        Baixar PDF Oficial <span class="badge bg-warning text-dark ms-1">PRO</span>
+                    </button>
+                <% } %>
             </div>
         <% } %>
 
@@ -66,7 +68,7 @@
             <% relatorioAgrupado.forEach(funcionario => { %>
                 <div class="card shadow-sm border-0 mb-4">
                     <div class="card-header bg-white py-3">
-                        <h4 class="mb-0 fw-bold text-primary">👤 <%= funcionario.nome %></h4>
+                        <h5 class="mb-0 fw-bold text-dark"><%= funcionario.nome %></h5>
                     </div>
                     <div class="card-body p-0">
                         <% funcionario.semanas.forEach(semana => { %>
@@ -87,19 +89,19 @@
                                         <% Object.keys(diasDaSemana).forEach(key => { %>
                                             <% const dia = semana[key]; %>
                                             <tr>
-                                                <td class="fw-bold"><%= diasDaSemana[key] %></td>
+                                                <td class="fw-semibold"><%= diasDaSemana[key] %></td>
                                                 <% if (dia) { %>
                                                     <td><%= dia.data.toLocaleDateString('pt-BR') %></td>
                                                     <td>
-                                                        <ul class="mb-0 ps-3">
+                                                        <ul class="mb-0 ps-3 small">
                                                         <% dia.registros.forEach(r => { %>
                                                             <li><span class="badge bg-secondary"><%= r.tipo %></span> <%= new Date(r.timestamp).toLocaleTimeString('pt-BR', {timeZone: 'America/Sao_Paulo' }) %></li>
                                                         <% }) %>
                                                         </ul>
                                                     </td>
-                                                    <td class="text-center fw-bold"><%= dia.horasTrabalhadas %></td>
-                                                    <td class="text-center fw-bold <%= dia.saldoHoras.startsWith('+') ? 'text-success' : 'text-danger' %>"><%= dia.saldoHoras %></td>
-                                                    <td class="fw-bold <%= dia.observacao === 'Falta' ? 'text-danger' : (dia.observacao === 'Férias' ? 'text-primary' : '') %>"><%= dia.observacao %></td>
+                                                    <td class="text-center fw-semibold"><%= dia.horasTrabalhadas %></td>
+                                                    <td class="text-center fw-semibold <%= dia.saldoHoras.startsWith('+') ? 'text-success' : (dia.saldoHoras.startsWith('-') ? 'text-danger' : '') %>"><%= dia.saldoHoras %></td>
+                                                    <td class="fw-semibold <%= dia.observacao === 'Falta' ? 'text-danger' : (dia.observacao === 'Férias' ? 'text-primary' : '') %>"><%= dia.observacao %></td>
                                                 <% } else { %>
                                                     <td colspan="5" class="bg-light"></td>
                                                 <% } %>
@@ -113,8 +115,20 @@
                 </div>
             <% }) %>
         <% } else if (funcionarioIdSelecionado) { %>
-            <div class="alert alert-info text-center fw-bold">Nenhum dado encontrado para o período.</div>
+            <div class="alert alert-info text-center fw-semibold">Nenhum dado encontrado para o período.</div>
         <% } %>
     </div>
+    <%- include('partials/modal') %>
+    <script>
+        document.getElementById('btnPdfBloqueado')?.addEventListener('click', function () {
+            window.chronosModal.aviso({
+                titulo: 'Funcionalidade do Plano Profissional',
+                mensagem: 'O seu plano atual não contempla a exportação da folha de ponto em PDF. Faça o upgrade para o plano Profissional (ou solicite o Enterprise) para liberar este recurso.',
+                ctaLabel: 'Fazer Upgrade de Plano',
+                ctaHref: '/planos',
+                textoFechar: 'Fechar'
+            });
+        });
+    </script>
 </body>
 </html>
