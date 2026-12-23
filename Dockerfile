@@ -18,10 +18,13 @@ FROM node:20-bookworm-slim AS runner
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl \
     ca-certificates \
+    chromium \
+    fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production
 ENV TZ=America/Sao_Paulo
+ENV CHROMIUM_PATH=/usr/bin/chromium
 
 WORKDIR /app
 

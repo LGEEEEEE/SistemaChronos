@@ -15,18 +15,49 @@ const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
 const supabase = (supabaseUrl && supabaseKey) ? createClient(supabaseUrl, supabaseKey) : null;
 
-// --- CONFIGURAÇÃO PUPPETEER (PARA PDF) ---
-let puppeteer;
-let chromiumArgs = {};
-(async () => {
-    if (process.env.NODE_ENV === 'production') {
-        puppeteer = require('puppeteer-core');
-        const chromium = require('@sparticuz/chromium');
-        chromiumArgs = { args: chromium.args, executablePath: await chromium.executablePath(), headless: chromium.headless };
-    } else {
-        puppeteer = require('puppeteer');
+let lancadorPdfPromise = null;
+
+async function obterLancadorPdf() {
+    if (!lancadorPdfPromise) {
+        lancadorPdfPromise = (async () => {
+            const chromiumSistema = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
+            if (fs.existsSync(chromiumSistema)) {
+                return {
+                    puppeteer: require('puppeteer-core'),
+                    launchOptions: {
+                        executablePath: chromiumSistema,
+                        headless: true,
+                        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
+                    }
+                };
+            }
+
+            if (process.env.NODE_ENV === 'production') {
+                const chromium = require('@sparticuz/chromium');
+                return {
+                    puppeteer: require('puppeteer-core'),
+                    launchOptions: {
+                        executablePath: await chromium.executablePath(),
+                        headless: chromium.headless,
+                        args: [...chromium.args, '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+                    }
+                };
+            }
+
+            return {
+                puppeteer: require('puppeteer'),
+                launchOptions: {
+                    headless: true,
+                    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+                }
+            };
+        })().catch((err) => {
+            lancadorPdfPromise = null;
+            throw err;
+        });
     }
-})();
+    return lancadorPdfPromise;
+}
 
 const DIAS_VALIDOS = new Set(['0', '1', '2', '3', '4', '5', '6']);
 const REGEX_HORA = /^\d{2}:\d{2}(:\d{2})?$/;
@@ -282,13 +313,14 @@ exports.atualizarLogo = async (req, res) => {
             return res.status(400).send('Formato de imagem inválido. Envie JPG, PNG ou WebP.');
         }
         const empresaId = req.session.empresaId;
+        const bufferComprimido = await sharp(req.file.buffer)
+            .resize({ width: 400, height: 400, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 82 })
+            .toBuffer();
+
+        let logoUrl = `data:image/webp;base64,${bufferComprimido.toString('base64')}`;
 
         if (supabase) {
-            const bufferComprimido = await sharp(req.file.buffer)
-                .resize({ width: 500, height: 500, fit: 'inside', withoutEnlargement: true })
-                .webp({ quality: 80 })
-                .toBuffer();
-
             const fileName = `logo_${empresaId}_${Date.now()}.webp`;
 
             const { error } = await supabase.storage
@@ -298,11 +330,13 @@ exports.atualizarLogo = async (req, res) => {
             if (error) throw error;
 
             const { data } = supabase.storage.from('ponto-comprovantes').getPublicUrl(fileName);
-            await prisma.empresa.update({
-                where: { id: empresaId },
-                data: { logoPath: data.publicUrl }
-            });
+            logoUrl = data.publicUrl;
         }
+
+        await prisma.empresa.update({
+            where: { id: empresaId },
+            data: { logoPath: logoUrl }
+        });
         res.redirect('/rh/empresa?msg=logo_atualizada');
     } catch (error) {
         console.error("Erro ao atualizar logo:", error);
@@ -1030,7 +1064,9 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
         let logoBase64 = null;
         if (empresa && empresa.logoPath) {
             try {
-                if (empresa.logoPath.startsWith('https://')) {
+                if (empresa.logoPath.startsWith('data:image/')) {
+                    logoBase64 = empresa.logoPath;
+                } else if (empresa.logoPath.startsWith('https://')) {
                     const urlLogo = new URL(empresa.logoPath);
                     const host = urlLogo.hostname.toLowerCase();
                     const hostBloqueado = host === 'localhost' || host === 'db' || host === 'insightface' ||
@@ -1067,11 +1103,11 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
             dataFim,
             empresa: { nome: empresa ? empresa.nome : '', cnpj: empresa ? empresa.cnpj : '', logoBase64 }
         });
-        if (!puppeteer) throw new Error("Puppeteer não carregado.");
 
+        const { puppeteer, launchOptions } = await obterLancadorPdf();
         let browser = null;
         try {
-            browser = await puppeteer.launch({ ...chromiumArgs, args: [...(chromiumArgs.args || []), '--no-sandbox', '--disable-setuid-sandbox'] });
+            browser = await puppeteer.launch(launchOptions);
             const page = await browser.newPage();
             await page.setRequestInterception(true);
             page.on('request', (reqIntercept) => {
@@ -1086,7 +1122,7 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
 
             res.setHeader('Content-Type', 'application/pdf');
             res.setHeader('Content-Disposition', `attachment; filename="espelho.pdf"`);
-            res.send(pdf);
+            res.send(Buffer.from(pdf));
         } finally {
             if (browser) {
                 await browser.close().catch(() => {});
@@ -1119,7 +1155,8 @@ exports.downloadAfd = async (req, res) => {
         const { registros } = await carregarDadosPeriodo(empresaId, funcionarioId || 'todos', dataInicio, dataFim);
         const conteudoAfd = afdService.gerarArquivoAFD({ empresa, registros, dataInicio, dataFim });
 
-        const cnpjArquivo = (empresa?.cnpj || `emp${empresaId}`).replace(/\D/g, '') || `emp${empresaId}`;
+        const cnpjLimpo = (empresa?.cnpj || '').replace(/\D/g, '');
+        const cnpjArquivo = cnpjLimpo || `emp${empresaId}`;
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         res.setHeader('Content-Disposition', `attachment; filename="AFD_${cnpjArquivo}_${dataInicio}_${dataFim}.txt"`);
         res.send(Buffer.from(conteudoAfd, 'utf8'));
