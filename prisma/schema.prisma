@@ -57,7 +57,7 @@ model RegistroPonto {
   id        Int      @id @default(autoincrement())
   timestamp DateTime @default(now())
   tipo      String
-  protocolo String?  @unique
+  protocolo String?
   fotoUrl   String?
   latitude  String?
   longitude String?
@@ -67,6 +67,7 @@ model RegistroPonto {
   updatedAt DateTime @updatedAt
 
   @@index([userId, timestamp])
+  @@index([protocolo])
 }
 
 model Ferias {

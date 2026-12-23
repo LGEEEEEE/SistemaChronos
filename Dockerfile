@@ -8,9 +8,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY package*.json ./
-COPY prisma ./prisma/
+RUN npm ci --omit=dev
 
-RUN npm ci --omit=dev && npx prisma generate
+COPY prisma ./prisma/
+RUN ./node_modules/.bin/prisma generate
 
 FROM node:20-bookworm-slim AS runner
 
@@ -42,4 +43,4 @@ USER node
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "if [ -d prisma/migrations ]; then npx prisma migrate deploy; else npx prisma db push --skip-generate; fi && node server.js"]
+CMD ["sh", "-c", "if [ -d prisma/migrations ]; then ./node_modules/.bin/prisma migrate deploy; else ./node_modules/.bin/prisma db push --skip-generate; fi && node server.js"]
