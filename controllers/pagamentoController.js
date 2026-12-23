@@ -14,7 +14,6 @@ function tokensIguais(a, b) {
 }
 
 const STATUS_PAGOS = new Set(['CONFIRMED', 'RECEIVED']);
-const processedPaymentIds = new Set();
 
 function getAsaasBaseUrl() {
     if (process.env.ASAAS_API_URL) {
@@ -56,39 +55,67 @@ async function buscarExternalReferenceDoLink(paymentLinkId, apiKey) {
     }
 }
 
-async function ativarAssinaturaEmpresa(empresaId, planoComprado, paymentId) {
+async function ativarAssinaturaEmpresa(empresaId, planoComprado, paymentId, valorPago, statusPago) {
     if (!Number.isInteger(empresaId) || empresaId <= 0) return false;
-    if (paymentId && processedPaymentIds.has(paymentId)) return true;
-
-    const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
-    if (!empresa) return false;
-
-    const hoje = new Date();
-    const baseVencimento = empresa.dataVencimento && new Date(empresa.dataVencimento) > hoje
-        ? new Date(empresa.dataVencimento)
-        : new Date(hoje);
-    baseVencimento.setDate(baseVencimento.getDate() + 30);
 
     const planoChave = PLANOS[planoComprado] ? planoComprado : 'starter';
     const planoConfig = PLANOS[planoChave];
+    const valorRegistro = Number.isFinite(Number(valorPago)) && Number(valorPago) >= 0
+        ? Number(valorPago)
+        : planoConfig.valor;
 
-    await prisma.empresa.update({
-        where: { id: empresa.id },
-        data: {
-            ativo: true,
-            dataVencimento: baseVencimento,
-            plano: planoChave,
-            limiteFuncionarios: planoConfig.limiteFuncionarios,
-            valorMensalidade: planoConfig.valor
+    try {
+        const resultado = await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM "Empresa" WHERE id = ${empresaId} FOR UPDATE`;
+
+            if (paymentId) {
+                const existente = await tx.pagamento.findUnique({ where: { asaasPaymentId: String(paymentId) } });
+                if (existente) return { ativado: true, duplicado: true };
+            }
+
+            const empresa = await tx.empresa.findUnique({ where: { id: empresaId } });
+            if (!empresa) return { ativado: false, duplicado: false };
+
+            const hoje = new Date();
+            const baseVencimento = empresa.dataVencimento && new Date(empresa.dataVencimento) > hoje
+                ? new Date(empresa.dataVencimento)
+                : new Date(hoje);
+            baseVencimento.setDate(baseVencimento.getDate() + 30);
+
+            if (paymentId) {
+                await tx.pagamento.create({
+                    data: {
+                        asaasPaymentId: String(paymentId),
+                        plano: planoChave,
+                        valor: valorRegistro,
+                        status: statusPago || 'CONFIRMED',
+                        empresaId: empresa.id
+                    }
+                });
+            }
+
+            await tx.empresa.update({
+                where: { id: empresa.id },
+                data: {
+                    ativo: true,
+                    dataVencimento: baseVencimento,
+                    plano: planoChave,
+                    limiteFuncionarios: planoConfig.limiteFuncionarios,
+                    valorMensalidade: planoConfig.valor
+                }
+            });
+
+            return { ativado: true, duplicado: false, vencimento: baseVencimento };
+        });
+
+        if (resultado.ativado && !resultado.duplicado) {
+            console.log(`[Asaas] Empresa ${empresaId} ativada/renovada para o plano ${planoChave} (vencimento: ${resultado.vencimento.toISOString()}).`);
         }
-    });
-
-    if (paymentId) {
-        processedPaymentIds.add(paymentId);
+        return resultado.ativado;
+    } catch (error) {
+        if (error.code === 'P2002') return true;
+        throw error;
     }
-
-    console.log(`[Asaas] Empresa ${empresa.id} ativada/renovada para o plano ${planoChave} (vencimento: ${baseVencimento.toISOString()}).`);
-    return true;
 }
 
 exports.renderPlanos = async (req, res) => {
@@ -221,7 +248,7 @@ exports.webhook = async (req, res) => {
         }
 
         const [empresaIdStr, planoComprado] = referencia.split(':::');
-        await ativarAssinaturaEmpresa(Number(empresaIdStr), planoComprado, payment.id);
+        await ativarAssinaturaEmpresa(Number(empresaIdStr), planoComprado, payment.id, payment.value, payment.status);
     } catch (error) {
         console.error('[Asaas] Erro Webhook:', error);
     }
@@ -258,7 +285,7 @@ exports.verificarStatus = async (req, res) => {
                     if (pagamentoPago) {
                         const ref = pagamentoPago.externalReference || `${empresaId}:::${planoQuery}`;
                         const [, planoRef] = ref.split(':::');
-                        await ativarAssinaturaEmpresa(empresaId, planoRef || planoQuery, pagamentoPago.id);
+                        await ativarAssinaturaEmpresa(empresaId, planoRef || planoQuery, pagamentoPago.id, pagamentoPago.value, pagamentoPago.status);
                     }
                 }
             } catch {

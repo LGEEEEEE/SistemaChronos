@@ -51,10 +51,17 @@
 
                 <div id="ponto-feedback-alert" class="alert alert-danger d-none mb-4" role="alert"></div>
 
+                <%- include('partials/ios_install_banner') %>
+
                 <% if (locals.query && query.mensagem === 'ciclo_finalizado') { %>
-                    <div class="alert alert-warning text-center fw-semibold">Você já completou os 4 registros de ponto do dia.</div>
+                    <div class="alert alert-warning text-center fw-semibold">Você já completou os 4 registros de ponto do turno.</div>
                 <% } else if (locals.query && query.msg === 'ponto_registrado') { %>
-                    <div class="alert alert-success text-center fw-semibold">Ponto registrado com sucesso.</div>
+                    <div class="alert alert-success text-center fw-semibold">
+                        <div>Ponto registrado com sucesso.</div>
+                        <% if (query.protocolo) { %>
+                            <div class="small fw-normal mt-1">Protocolo: <span class="font-monospace fw-bold"><%= query.protocolo %></span></div>
+                        <% } %>
+                    </div>
                 <% } else if (locals.query && query.erro === 'foto_obrigatoria') { %>
                     <div class="alert alert-danger text-center fw-semibold">É necessário permitir o acesso à câmera para registrar o ponto.</div>
                 <% } else if (locals.query && query.erro === 'falha_geral') { %>
@@ -86,11 +93,19 @@
                         <ul class="list-group list-group-flush">
                             <% if (registros && registros.length > 0) { %>
                                 <% registros.forEach(registro => { %>
-                                    <li class="list-group-item d-flex justify-content-between align-items-center px-4 py-3">
-                                        <span class="fw-semibold text-secondary"><%= registro.tipo %></span>
-                                        <span class="badge bg-light text-dark border fs-6">
-                                            <%= new Date(registro.timestamp).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) %>
-                                        </span>
+                                    <li class="list-group-item d-flex justify-content-between align-items-center px-4 py-3 gap-2">
+                                        <div>
+                                            <div class="fw-semibold text-secondary"><%= registro.tipo %></div>
+                                            <% if (registro.protocolo) { %>
+                                                <div class="text-muted font-monospace" style="font-size: 0.72rem;"><%= registro.protocolo %></div>
+                                            <% } %>
+                                        </div>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="badge bg-light text-dark border fs-6">
+                                                <%= new Date(registro.timestamp).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) %>
+                                            </span>
+                                            <a href="/comprovante/<%= registro.id %>" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.75rem;">Comprovante</a>
+                                        </div>
                                     </li>
                                 <% }) %>
                             <% } else { %>

@@ -43,8 +43,8 @@ Plataforma corporativa multi-tenant para controle de ponto eletrônico por recon
   - Rate limiting nas rotas de autenticação e criação de conta, validação estrita de entradas, headers de segurança HTTP e proteção contra CSV Formula Injection.
 - **Ciclo de Planos:**
   - **Teste Gratuito (7 dias):** toda nova empresa recebe 7 dias de acesso completo (até 5 colaboradores). Após o vencimento, colaboradores são bloqueados e o administrador é direcionado para `/planos`.
-  - **Starter:** R$ 59,90/mês (até 5 colaboradores).
-  - **Profissional:** R$ 149,90/mês (até 20 colaboradores + folha de ponto em PDF).
+  - **Starter:** R$ 49,90/mês (até 5 colaboradores).
+  - **Profissional:** R$ 149,90/mês (até 20 colaboradores + folha de ponto em PDF e exportação AFD).
   - **Enterprise:** limite e valor personalizados pelo Super Admin em `/superadmin/dashboard`.
 
 ---
@@ -150,6 +150,9 @@ FACE_SIMILARITY_THRESHOLD=0.45
 ASAAS_ENV=production
 ASAAS_API_KEY='$aact_prod_SUA_CHAVE_DO_ASAAS'
 ASAAS_WEBHOOK_TOKEN=SEU_TOKEN_SECRETO_DO_WEBHOOK
+
+RESEND_API_KEY=re_SUA_CHAVE_DO_RESEND
+RESEND_FROM_EMAIL=Chronos <no-reply@seudominio.com.br>
 
 ADMIN_EMAIL=rh@seudominio.com.br
 ADMIN_SENHA=TROQUE_POR_SENHA_FORTE_RH

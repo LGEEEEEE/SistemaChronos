@@ -27,10 +27,10 @@ exports.cadastrarEmpresa = async (req, res) => {
     const emailAdmin = typeof req.body.emailAdmin === 'string' ? req.body.emailAdmin.trim().toLowerCase() : '';
     const senhaAdmin = typeof req.body.senhaAdmin === 'string' ? req.body.senhaAdmin : '';
 
-    if (!nomeEmpresa || !nomeAdmin || !emailAdmin || senhaAdmin.length < 6) {
+    if (!nomeEmpresa || !nomeAdmin || !emailAdmin || senhaAdmin.length < 6 || senhaAdmin.length > 128 || nomeEmpresa.length > 120 || nomeAdmin.length > 120 || emailAdmin.length > 180 || cnpj.length > 24 || allowedIps.length > 2000) {
         return res.status(400).render('empresa_cadastro', {
             userIp: extrairIp(req),
-            error: 'Preencha todos os campos obrigatórios. A senha deve ter ao menos 6 caracteres.',
+            error: 'Verifique os campos obrigatórios (senha entre 6 e 128 caracteres).',
             formData: req.body
         });
     }

@@ -35,10 +35,11 @@
             <% if (planoAtual === 'trial') { %>
                 <div class="alert alert-info border-start border-4 border-info shadow-sm mb-4 d-flex align-items-center justify-content-between flex-wrap gap-2">
                     <div>
-                        <strong>Plano Atual: <%= nomePlanoExibido %></strong> — Limite de até <%= limiteExibido %> colaboradores.
+                        <strong>Plano Atual: <%= nomePlanoExibido %></strong> — Acesso completo para avaliação (até <%= limiteExibido %> colaboradores).
                         <% if (typeof diasParaVencer !== 'undefined' && diasParaVencer !== null) { %>
-                            Restam <strong><%= Math.max(0, diasParaVencer) %> dia(s)</strong> de avaliação gratuita.
+                            Restam <strong><%= Math.max(0, diasParaVencer) %> dia(s)</strong>.
                         <% } %>
+                        <span class="text-muted small d-block">Recursos como exportação em PDF Oficial e AFD (Portaria 671) estão liberados no teste e, após os 7 dias, são exclusivos dos planos Profissional e Enterprise.</span>
                     </div>
                     <a href="/planos" class="btn btn-primary btn-sm fw-semibold">Escolher Plano</a>
                 </div>
@@ -76,6 +77,7 @@
                 <a href="/rh/dashboard" class="btn btn-primary fw-semibold">Painel Principal</a>
                 <a href="/rh/relatorios" class="btn btn-outline-secondary fw-semibold">Relatório de Faltas</a>
                 <a href="/rh/relatorios/folha-ponto" class="btn btn-outline-secondary fw-semibold">Folha de Ponto Semanal</a>
+                <a href="/rh/ocorrencias" class="btn btn-outline-secondary fw-semibold">Feriados, Abonos e Auditoria</a>
                 <a href="/rh/empresa" class="btn btn-outline-secondary fw-semibold">Definições da Empresa</a>
                 <form action="/rh/configuracoes" method="POST" class="d-flex align-items-center gap-2 m-0 ms-lg-3">
                     <label for="duracaoAlmocoMinutos" class="small fw-semibold text-secondary mb-0">Almoço (min):</label>
@@ -114,7 +116,31 @@
             <% if (query.msg === 'registro_manual_ok') { %>
                 <div class="alert alert-success fw-semibold shadow-sm">Lançamento manual salvo com sucesso.</div>
             <% } %>
+            <% if (query.msg === 'ferias_excluidas') { %>
+                <div class="alert alert-success fw-semibold shadow-sm">Período de férias excluído com sucesso.</div>
+            <% } %>
         <% } %>
+
+        <div class="card shadow-sm border-0 mb-3 p-3 bg-white">
+            <div class="row g-2 align-items-center">
+                <div class="col-md-5">
+                    <input type="search" id="buscaColaborador" class="form-control form-control-sm" placeholder="Buscar colaborador por nome ou e-mail...">
+                </div>
+                <div class="col-md-4">
+                    <select id="filtroStatus" class="form-select form-select-sm">
+                        <option value="todos">Todos os status</option>
+                        <option value="trabalhando">Trabalhando</option>
+                        <option value="almoco">Em Almoço</option>
+                        <option value="finalizado">Turno Finalizado</option>
+                        <option value="ausente">Ausente</option>
+                        <option value="ferias">De Férias</option>
+                    </select>
+                </div>
+                <div class="col-md-3 text-md-end small text-muted fw-semibold">
+                    <span id="contadorColaboradores">Exibindo <%= usuarios ? usuarios.length : 0 %> de <%= usuarios ? usuarios.length : 0 %></span>
+                </div>
+            </div>
+        </div>
 
         <div class="card shadow-sm border-0 rounded-3 overflow-hidden">
             <div class="table-responsive">
@@ -130,16 +156,30 @@
                             <th width="15%">Ações</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody id="tabelaColaboradores">
+                        <%
+                            const statusMeta = {
+                                trabalhando: { label: 'Trabalhando', cls: 'bg-success-subtle text-success border-success-subtle' },
+                                almoco: { label: 'Em Almoço', cls: 'bg-warning-subtle text-warning-emphasis border-warning-subtle' },
+                                finalizado: { label: 'Finalizado', cls: 'bg-secondary-subtle text-secondary border-secondary-subtle' },
+                                ferias: { label: 'De Férias', cls: 'bg-primary-subtle text-primary border-primary-subtle' },
+                                ausente: { label: 'Ausente', cls: 'bg-light text-muted border' }
+                            };
+                        %>
                         <% if (usuarios && usuarios.length > 0) { %>
                             <% usuarios.forEach(usuario => { %>
-                                <tr>
+                                <% const stKey = (typeof statusPorUsuario !== 'undefined' && statusPorUsuario[usuario.id]) ? statusPorUsuario[usuario.id] : 'ausente'; %>
+                                <% const stInfo = statusMeta[stKey] || statusMeta.ausente; %>
+                                <tr class="linha-colaborador" data-nome="<%= (usuario.nome || '').toLowerCase() %>" data-email="<%= (usuario.email || '').toLowerCase() %>" data-status="<%= stKey %>">
                                     <td>
                                         <div class="fw-bold text-dark"><%= usuario.nome %></div>
                                         <div class="text-muted small"><%= usuario.email %></div>
-                                        <% if (usuario.role === 'rh') { %>
-                                            <span class="badge bg-secondary mt-1">RH</span>
-                                        <% } %>
+                                        <div class="mt-1 d-flex flex-wrap gap-1">
+                                            <span class="badge border <%= stInfo.cls %>"><%= stInfo.label %></span>
+                                            <% if (usuario.role === 'rh') { %>
+                                                <span class="badge bg-secondary">RH</span>
+                                            <% } %>
+                                        </div>
                                     </td>
                                     <td class="text-center">
                                         <span class="badge bg-light text-dark border"><%= expedientes[usuario.id].entrada %></span>
@@ -190,10 +230,13 @@
                                     <td>
                                         <% if (ferias[usuario.id] && ferias[usuario.id].length > 0) { %>
                                             <div class="mb-2 d-flex flex-column gap-1">
-                                                <% ferias[usuario.id].slice(0, 2).forEach(f => { %>
-                                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle fw-normal">
-                                                        <%= new Date(f.dataInicio + 'T12:00:00').toLocaleDateString('pt-BR') %> a <%= new Date(f.dataFim + 'T12:00:00').toLocaleDateString('pt-BR') %>
-                                                    </span>
+                                                <% ferias[usuario.id].slice(0, 3).forEach(f => { %>
+                                                    <div class="d-flex align-items-center justify-content-between gap-1 bg-primary-subtle text-primary border border-primary-subtle rounded px-2 py-1" style="font-size: 0.75rem;">
+                                                        <span><%= new Date(f.dataInicio + 'T12:00:00').toLocaleDateString('pt-BR') %> a <%= new Date(f.dataFim + 'T12:00:00').toLocaleDateString('pt-BR') %></span>
+                                                        <form action="/rh/funcionario/ferias/excluir/<%= f.id %>" method="POST" class="m-0" data-confirm="Deseja cancelar este período de férias agendado?" data-confirm-title="Excluir Férias" data-confirm-btn="Excluir">
+                                                            <button type="submit" class="btn btn-link text-danger p-0 lh-1 fw-bold text-decoration-none" title="Excluir férias">&times;</button>
+                                                        </form>
+                                                    </div>
                                                 <% }) %>
                                             </div>
                                         <% } %>
@@ -230,5 +273,34 @@
         </div>
     </div>
     <%- include('partials/modal') %>
+    <script>
+        (function () {
+            const busca = document.getElementById('buscaColaborador');
+            const filtro = document.getElementById('filtroStatus');
+            const contador = document.getElementById('contadorColaboradores');
+            const linhas = Array.from(document.querySelectorAll('.linha-colaborador'));
+
+            function aplicarFiltros() {
+                const termo = (busca?.value || '').trim().toLowerCase();
+                const statusSel = filtro?.value || 'todos';
+                let visiveis = 0;
+
+                linhas.forEach((tr) => {
+                    const matchTexto = !termo || tr.dataset.nome.includes(termo) || tr.dataset.email.includes(termo);
+                    const matchStatus = statusSel === 'todos' || tr.dataset.status === statusSel;
+                    const mostrar = matchTexto && matchStatus;
+                    tr.style.display = mostrar ? '' : 'none';
+                    if (mostrar) visiveis++;
+                });
+
+                if (contador) {
+                    contador.textContent = `Exibindo ${visiveis} de ${linhas.length}`;
+                }
+            }
+
+            busca?.addEventListener('input', aplicarFiltros);
+            filtro?.addEventListener('change', aplicarFiltros);
+        })();
+    </script>
 </body>
 </html>

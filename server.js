@@ -33,9 +33,29 @@ app.use((req, res, next) => {
     res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self)');
     next();
 });
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '256kb', parameterLimit: 100 }));
+app.use(express.json({ limit: '256kb' }));
 app.use(express.static('public'));
+
+// Defesa CSRF por verificação de Origin em requisições mutáveis (exceto webhook externo do Asaas).
+app.use((req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path === '/pagamento/webhook') {
+        return next();
+    }
+    const origin = req.headers.origin;
+    if (origin) {
+        try {
+            const originHost = new URL(origin).host;
+            const requestHost = req.get('host');
+            if (requestHost && originHost !== requestHost) {
+                return res.status(403).send('Origem da requisição não autorizada.');
+            }
+        } catch {
+            return res.status(403).send('Cabeçalho Origin inválido.');
+        }
+    }
+    return next();
+});
 
 let pgPool = null;
 
@@ -103,7 +123,36 @@ app.use('/', notificacaoRoutes);
 const lembreteService = require('./services/lembreteService'); // O agendador começa aqui
 
 // 3º O leão de chácara do RH fica por último para pegar o resto
-app.use('/', rhRoutes);          
+app.use('/', rhRoutes);
+
+// Tratamento global de erros (Multer, JSON malformado e falhas inesperadas sem vazar stack trace)
+app.use((err, req, res, next) => {
+    if (!err) return next();
+
+    if (err.code === 'LIMIT_FILE_SIZE' || err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_FIELD_VALUE' || err.code === 'INVALID_FILE_TYPE') {
+        const msg = err.code === 'LIMIT_FILE_SIZE'
+            ? 'O arquivo enviado excede o limite máximo de 5 MB.'
+            : (err.message || 'Arquivo enviado inválido.');
+        if (req.accepts('html')) {
+            return res.status(400).render('erro_generico', { titulo: 'Arquivo Inválido', mensagem: msg, voltarLink: '/' });
+        }
+        return res.status(400).json({ error: msg });
+    }
+
+    if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') {
+        return res.status(400).json({ error: 'Requisição malformada ou acima do tamanho permitido.' });
+    }
+
+    console.error('[Erro Global]', err);
+    if (req.accepts('html')) {
+        return res.status(500).render('erro_generico', {
+            titulo: 'Erro Interno',
+            mensagem: 'Ocorreu uma falha inesperada ao processar sua solicitação.',
+            voltarLink: '/'
+        });
+    }
+    return res.status(500).json({ error: 'Erro interno do servidor.' });
+});          
 
 // =================================================================
 // FUNÇÕES DE INICIALIZAÇÃO

@@ -119,6 +119,31 @@
                         </table>
                     <% }) %>
 
+                    <% if (funcionario.resumo) { %>
+                        <table class="semana-tabela" style="margin-top: 10px;">
+                            <thead>
+                                <tr>
+                                    <th>Total Trabalhado</th>
+                                    <th>Saldo Acumulado</th>
+                                    <th>Faltas</th>
+                                    <th>Abonos</th>
+                                    <th>Feriados</th>
+                                    <th>Férias</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td style="text-align: center; font-weight: bold;"><%= funcionario.resumo.totalTrabalhado %></td>
+                                    <td style="text-align: center; font-weight: bold;" class="<%= funcionario.resumo.saldoAcumulado.startsWith('+') ? 'saldo-positivo' : 'saldo-negativo' %>"><%= funcionario.resumo.saldoAcumulado %></td>
+                                    <td style="text-align: center;"><%= funcionario.resumo.totalFaltas %></td>
+                                    <td style="text-align: center;"><%= funcionario.resumo.totalAbonos %></td>
+                                    <td style="text-align: center;"><%= funcionario.resumo.totalFeriados %></td>
+                                    <td style="text-align: center;"><%= funcionario.resumo.totalFerias %></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    <% } %>
+
                     <div class="signature-area">
                         <div class="signature-line">
                             Assinatura do Funcionário(a)

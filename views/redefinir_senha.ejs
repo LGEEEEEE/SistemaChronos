@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <%- include('partials/head', { title: 'Definir Nova Senha - Chronos' }) %>
+    <style>
+        body { display: flex; flex-direction: column; min-height: 100vh; }
+        .reset-wrapper { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
+        .reset-card { max-width: 440px; width: 100%; border-radius: 10px; }
+    </style>
+</head>
+<body>
+
+    <%- include('partials/navbar', { brandHref: '/', centered: true }) %>
+
+    <div class="reset-wrapper">
+        <div class="card reset-card border-0 shadow-sm">
+            <div class="card-body p-4 p-md-5">
+                <div class="text-center mb-4">
+                    <h4 class="fw-bold text-dark mb-1">Definir Nova Senha</h4>
+                    <p class="text-muted small mb-0">Informe sua nova senha de administrador</p>
+                </div>
+
+                <% if (error) { %>
+                    <div class="alert alert-danger py-2 px-3 mb-4 small fw-semibold"><%= error %></div>
+                <% } %>
+
+                <% if (tokenValido) { %>
+                    <form action="/redefinir-senha/<%= token %>" method="POST">
+                        <div class="mb-3">
+                            <label for="novaSenha" class="form-label fw-semibold text-secondary small">Nova Senha</label>
+                            <input type="password" class="form-control" id="novaSenha" name="novaSenha" minlength="6" placeholder="Mínimo 6 caracteres" required>
+                        </div>
+                        <div class="mb-4">
+                            <label for="confirmarSenha" class="form-label fw-semibold text-secondary small">Confirmar Nova Senha</label>
+                            <input type="password" class="form-control" id="confirmarSenha" name="confirmarSenha" minlength="6" placeholder="Repita a nova senha" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary w-100 fw-semibold py-2">Salvar Nova Senha</button>
+                    </form>
+                <% } else { %>
+                    <div class="d-grid gap-2">
+                        <a href="/esqueci-senha" class="btn btn-primary fw-semibold py-2">Solicitar Novo Link</a>
+                        <a href="/login" class="btn btn-light border fw-semibold py-2">Voltar ao Login</a>
+                    </div>
+                <% } %>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

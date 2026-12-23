@@ -5,15 +5,22 @@ const PLANOS_VALIDOS = new Set(['trial', 'starter', 'pro', 'enterprise']);
 
 exports.renderDashboard = async (req, res) => {
     try {
-        const empresasRaw = await prisma.empresa.findMany({
-            include: {
-                users: {
-                    where: { role: 'funcionario' },
-                    select: { id: true, role: true }
-                }
-            },
-            orderBy: { createdAt: 'desc' }
-        });
+        const [empresasRaw, pagamentosRecentes] = await Promise.all([
+            prisma.empresa.findMany({
+                include: {
+                    users: {
+                        where: { role: 'funcionario' },
+                        select: { id: true, role: true }
+                    }
+                },
+                orderBy: { createdAt: 'desc' }
+            }),
+            prisma.pagamento.findMany({
+                include: { empresa: { select: { id: true, nome: true } } },
+                orderBy: { createdAt: 'desc' },
+                take: 50
+            })
+        ]);
 
         // Mantem a propriedade Users e valorMensalidade numerico esperados por superadmin_dashboard.ejs.
         const empresas = empresasRaw.map((empresa) => ({
@@ -22,7 +29,7 @@ exports.renderDashboard = async (req, res) => {
             Users: empresa.users
         }));
 
-        res.render('superadmin_dashboard', { empresas, query: req.query });
+        res.render('superadmin_dashboard', { empresas, pagamentosRecentes, query: req.query });
     } catch (error) {
         console.error("Erro no dashboard superadmin:", error);
         res.status(500).render('erro_generico', { titulo: 'Erro', mensagem: 'Falha ao carregar matriz de empresas.', voltarLink: '/' });
@@ -66,7 +73,7 @@ exports.cadastrarEmpresaManual = async (req, res) => {
         const senhaAdmin = typeof req.body.senhaAdmin === 'string' ? req.body.senhaAdmin : '';
         const { limite, valor, planoNome, diasVencimento } = req.body;
 
-        if (!nomeEmpresa || !emailAdmin || (senhaAdmin && senhaAdmin.length < 6)) {
+        if (!nomeEmpresa || nomeEmpresa.length > 120 || !emailAdmin || emailAdmin.length > 180 || (senhaAdmin && (senhaAdmin.length < 6 || senhaAdmin.length > 128))) {
             return res.status(400).render('erro_generico', {
                 titulo: 'Dados Inválidos',
                 mensagem: 'Nome da empresa, e-mail e senha (mínimo 6 caracteres) são obrigatórios.',

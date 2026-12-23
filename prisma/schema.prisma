@@ -21,27 +21,34 @@ model Empresa {
   updatedAt          DateTime       @updatedAt
   users              User[]
   configuracoes      Configuracao[]
+  pagamentos         Pagamento[]
+  feriados           Feriado[]
+  logsAuditoria      LogAuditoria[]
 }
 
 model User {
-  id                Int             @id @default(autoincrement())
-  nome              String
-  email             String          @unique
-  senha             String
-  role              String
-  horarioEntrada    String?         @db.VarChar(8)
-  horarioSaida      String?         @db.VarChar(8)
-  fotoReferenciaUrl String?
-  faceDescriptor    String?         @db.Text
-  termosAceitos     Boolean         @default(false)
-  diasTrabalho      String          @default("1,2,3,4,5")
-  pushSubscription  String?         @db.Text
-  empresaId         Int?
-  empresa           Empresa?        @relation(fields: [empresaId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  registrosPonto    RegistroPonto[]
-  ferias            Ferias[]
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
+  id                   Int                  @id @default(autoincrement())
+  nome                 String
+  email                String               @unique
+  senha                String
+  role                 String
+  horarioEntrada       String?              @db.VarChar(8)
+  horarioSaida         String?              @db.VarChar(8)
+  fotoReferenciaUrl    String?
+  faceDescriptor       String?              @db.Text
+  termosAceitos        Boolean              @default(false)
+  diasTrabalho         String               @default("1,2,3,4,5")
+  pushSubscription     String?              @db.Text
+  empresaId            Int?
+  empresa              Empresa?             @relation(fields: [empresaId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  registrosPonto       RegistroPonto[]
+  ferias               Ferias[]
+  abonos               Abono[]
+  resetTokens          PasswordResetToken[]
+  auditoriasRealizadas LogAuditoria[]       @relation("AuditoriaAutor")
+  auditoriasRecebidas  LogAuditoria[]       @relation("AuditoriaAlvo")
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
   @@index([empresaId])
 }
@@ -50,6 +57,7 @@ model RegistroPonto {
   id        Int      @id @default(autoincrement())
   timestamp DateTime @default(now())
   tipo      String
+  protocolo String?  @unique
   fotoUrl   String?
   latitude  String?
   longitude String?
@@ -69,6 +77,71 @@ model Ferias {
   user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Feriado {
+  id        Int      @id @default(autoincrement())
+  data      String   @db.VarChar(10)
+  descricao String
+  empresaId Int
+  empresa   Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([empresaId, data])
+  @@index([empresaId])
+}
+
+model Abono {
+  id        Int      @id @default(autoincrement())
+  data      String   @db.VarChar(10)
+  motivo    String
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, data])
+  @@index([userId])
+}
+
+model Pagamento {
+  id             Int      @id @default(autoincrement())
+  asaasPaymentId String   @unique
+  plano          String
+  valor          Decimal  @db.Decimal(10, 2)
+  status         String
+  empresaId      Int
+  empresa        Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  createdAt      DateTime @default(now())
+
+  @@index([empresaId])
+}
+
+model LogAuditoria {
+  id            Int      @id @default(autoincrement())
+  acao          String
+  detalhes      String   @db.Text
+  justificativa String?  @db.Text
+  autorId       Int?
+  autor         User?    @relation("AuditoriaAutor", fields: [autorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  alvoUserId    Int?
+  alvoUser      User?    @relation("AuditoriaAlvo", fields: [alvoUserId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  empresaId     Int
+  empresa       Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  createdAt     DateTime @default(now())
+
+  @@index([empresaId, createdAt])
+}
+
+model PasswordResetToken {
+  id        Int       @id @default(autoincrement())
+  tokenHash String    @unique
+  userId    Int
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
 
   @@index([userId])
 }

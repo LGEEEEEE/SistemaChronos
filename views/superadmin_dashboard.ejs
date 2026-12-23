@@ -151,6 +151,42 @@
                 </table>
             </div>
         </div>
+
+        <div class="card shadow-sm border-0 rounded-3 overflow-hidden mt-4 mb-5">
+            <div class="card-header bg-white py-3">
+                <h5 class="mb-0 fw-bold text-dark">Histórico Financeiro Recente (Asaas)</h5>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 bg-white small">
+                    <thead class="table-light text-secondary">
+                        <tr>
+                            <th class="ps-4">Data / Hora</th>
+                            <th>Empresa</th>
+                            <th>Plano</th>
+                            <th>Valor</th>
+                            <th>Status</th>
+                            <th class="pe-4">ID Asaas</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <% if (typeof pagamentosRecentes !== 'undefined' && pagamentosRecentes && pagamentosRecentes.length > 0) { %>
+                            <% pagamentosRecentes.forEach(p => { %>
+                                <tr>
+                                    <td class="ps-4"><%= new Date(p.createdAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) %></td>
+                                    <td class="fw-semibold text-dark"><%= p.empresa ? p.empresa.nome : ('#' + p.empresaId) %></td>
+                                    <td><span class="badge bg-primary text-uppercase"><%= p.plano %></span></td>
+                                    <td>R$ <%= Number(p.valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) %></td>
+                                    <td><span class="badge bg-success-subtle text-success border border-success-subtle"><%= p.status %></span></td>
+                                    <td class="pe-4 font-monospace text-muted"><%= p.asaasPaymentId %></td>
+                                </tr>
+                            <% }) %>
+                        <% } else { %>
+                            <tr><td colspan="6" class="text-center text-muted py-4">Nenhum pagamento confirmado registrado ainda.</td></tr>
+                        <% } %>
+                    </tbody>
+                </table>
+            </div>
+        </div>
     </div>
 
     <div class="modal fade" id="modalEditarPlano" tabindex="-1">

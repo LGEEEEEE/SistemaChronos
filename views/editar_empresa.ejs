@@ -61,7 +61,7 @@
 
                         <% if (planoAtual === 'trial') { %>
                             <div class="alert alert-info small fw-semibold mb-3">
-                                Você está no período de avaliação gratuita de 7 dias.
+                                Você está no período de avaliação gratuita de 7 dias com acesso completo (incluindo PDF Oficial e AFD, que após o teste são exclusivos dos planos Profissional e Enterprise).
                                 <% if (typeof diasParaVencer !== 'undefined' && diasParaVencer !== null) { %>
                                     Restam <%= Math.max(0, diasParaVencer) %> dia(s) antes do bloqueio automático.
                                 <% } %>
@@ -151,6 +151,38 @@
 
                             <button type="submit" class="btn btn-primary w-100 fw-semibold py-2">Salvar Alterações</button>
                         </form>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm border-0 rounded-3 mt-4">
+                    <div class="card-body p-4">
+                        <h6 class="fw-bold text-dark mb-3 border-bottom pb-2">Histórico de Pagamentos</h6>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0 small">
+                                <thead class="table-light text-secondary">
+                                    <tr>
+                                        <th>Data</th>
+                                        <th>Plano</th>
+                                        <th>Valor</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <% if (typeof pagamentos !== 'undefined' && pagamentos && pagamentos.length > 0) { %>
+                                        <% pagamentos.forEach(p => { %>
+                                            <tr>
+                                                <td><%= new Date(p.createdAt).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) %></td>
+                                                <td class="text-uppercase fw-semibold"><%= p.plano %></td>
+                                                <td>R$ <%= Number(p.valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) %></td>
+                                                <td><span class="badge bg-success-subtle text-success border border-success-subtle"><%= p.status %></span></td>
+                                            </tr>
+                                        <% }) %>
+                                    <% } else { %>
+                                        <tr><td colspan="4" class="text-center text-muted py-3">Nenhum pagamento registrado ainda.</td></tr>
+                                    <% } %>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
 

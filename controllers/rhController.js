@@ -8,6 +8,7 @@ const ejs = require('ejs');
 const { createClient } = require('@supabase/supabase-js');
 const faceService = require('../services/faceService');
 const jornadaService = require('../services/jornadaService');
+const afdService = require('../services/afdService');
 
 // --- CONFIGURAÇÃO SUPABASE (APENAS LOGO DA EMPRESA) ---
 const supabaseUrl = process.env.SUPABASE_URL;
@@ -67,12 +68,18 @@ async function carregarDadosPeriodo(empresaId, funcionarioId, dataInicio, dataFi
         throw new Error('O período máximo permitido por consulta é de 366 dias.');
     }
 
-    const [registros, ferias, configAlmoco] = await Promise.all([
+    const dtFimConsulta = new Date(dtFim.getTime() + (12 * 60 * 60 * 1000));
+
+    const [registros, ferias, feriados, abonos, configAlmoco] = await Promise.all([
         ids.length > 0
-            ? prisma.registroPonto.findMany({ where: { userId: { in: ids }, timestamp: { gte: dtInicio, lte: dtFim } }, orderBy: { timestamp: 'asc' } })
+            ? prisma.registroPonto.findMany({ where: { userId: { in: ids }, timestamp: { gte: dtInicio, lte: dtFimConsulta } }, orderBy: { timestamp: 'asc' } })
             : [],
         ids.length > 0
             ? prisma.ferias.findMany({ where: { userId: { in: ids } } })
+            : [],
+        prisma.feriado.findMany({ where: { empresaId } }),
+        ids.length > 0
+            ? prisma.abono.findMany({ where: { userId: { in: ids } } })
             : [],
         prisma.configuracao.findUnique({ where: { empresaId_chave: { empresaId, chave: 'duracao_almoco_minutos' } } })
     ]);
@@ -82,6 +89,8 @@ async function carregarDadosPeriodo(empresaId, funcionarioId, dataInicio, dataFi
         funcionariosParaProcessar,
         registros,
         ferias,
+        feriados,
+        abonos,
         duracaoAlmoco: configAlmoco ? parseInt(configAlmoco.valor, 10) : 60
     };
 }
@@ -136,10 +145,24 @@ exports.renderDashboard = async (req, res) => {
         const feriasPorUsuario = {};
         todasFerias.forEach(f => { (feriasPorUsuario[f.userId] = feriasPorUsuario[f.userId] || []).push(f); });
 
-        const horasPorUsuario = {}, expedientes = {};
+        const diaHojeStr = jornadaService.formatarDataISO(hoje);
+        const horasPorUsuario = {}, expedientes = {}, statusPorUsuario = {};
         todosUsuarios.forEach(u => {
-            horasPorUsuario[u.id] = jornadaService.calcularHorasTrabalhadas(registrosPorUsuario[u.id] || []);
+            const regs = registrosPorUsuario[u.id] || [];
+            horasPorUsuario[u.id] = jornadaService.calcularHorasTrabalhadas(regs);
             expedientes[u.id] = jornadaService.getHorarioExpediente(u, hoje);
+
+            if (jornadaService.estaDeFeriasNoDia(feriasPorUsuario[u.id] || [], u.id, diaHojeStr)) {
+                statusPorUsuario[u.id] = 'ferias';
+            } else if (regs.length === 0) {
+                statusPorUsuario[u.id] = 'ausente';
+            } else if (regs.some(r => r.tipo === 'Saida')) {
+                statusPorUsuario[u.id] = 'finalizado';
+            } else if (regs.some(r => r.tipo === 'Saida Almoço') && !regs.some(r => r.tipo === 'Volta Almoço')) {
+                statusPorUsuario[u.id] = 'almoco';
+            } else {
+                statusPorUsuario[u.id] = 'trabalhando';
+            }
         });
 
         res.render('rh_dashboard', {
@@ -147,6 +170,7 @@ exports.renderDashboard = async (req, res) => {
             registros: registrosPorUsuario,
             horas: horasPorUsuario,
             expedientes,
+            statusPorUsuario,
             ferias: feriasPorUsuario,
             duracaoAlmocoAtual,
             query: req.query,
@@ -190,10 +214,11 @@ function extrairRedeWifi(ip) {
 exports.renderEditarEmpresa = async (req, res) => {
     try {
         const empresaId = req.session.empresaId;
-        const [empresa, configIp, totalFuncionarios] = await Promise.all([
+        const [empresa, configIp, totalFuncionarios, pagamentos] = await Promise.all([
             prisma.empresa.findUnique({ where: { id: empresaId } }),
             prisma.configuracao.findUnique({ where: { empresaId_chave: { empresaId, chave: 'allowed_ips' } } }),
-            prisma.user.count({ where: { empresaId, role: 'funcionario' } })
+            prisma.user.count({ where: { empresaId, role: 'funcionario' } }),
+            prisma.pagamento.findMany({ where: { empresaId }, orderBy: { createdAt: 'desc' }, take: 20 })
         ]);
 
         let diasParaVencer = null;
@@ -214,6 +239,7 @@ exports.renderEditarEmpresa = async (req, res) => {
             userRedeWifi,
             diasParaVencer,
             totalFuncionarios,
+            pagamentos,
             query: req.query
         });
     } catch (error) {
@@ -224,10 +250,12 @@ exports.renderEditarEmpresa = async (req, res) => {
 
 exports.editarEmpresa = async (req, res) => {
     try {
-        const { nome, cnpj, allowedIps } = req.body;
-        if (!nome || nome.trim() === '') return res.redirect('/rh/empresa?erro=nome_vazio');
+        const nome = typeof req.body.nome === 'string' ? req.body.nome.trim() : '';
+        const cnpj = typeof req.body.cnpj === 'string' ? req.body.cnpj.trim() : '';
+        const valorIps = typeof req.body.allowedIps === 'string' ? req.body.allowedIps.trim() : '';
+        if (!nome || nome.length > 120) return res.redirect('/rh/empresa?erro=nome_vazio');
+        if (cnpj.length > 24 || valorIps.length > 2000) return res.status(400).send('Campos excedem o tamanho permitido.');
 
-        const valorIps = (allowedIps || '').trim();
         await prisma.configuracao.upsert({
             where: { empresaId_chave: { empresaId: req.session.empresaId, chave: 'allowed_ips' } },
             update: { valor: valorIps },
@@ -236,7 +264,7 @@ exports.editarEmpresa = async (req, res) => {
 
         await prisma.empresa.update({
             where: { id: req.session.empresaId },
-            data: { nome: nome.trim(), cnpj: cnpj && cnpj.trim() !== '' ? cnpj.trim() : null }
+            data: { nome, cnpj: cnpj !== '' ? cnpj : null }
         });
         res.redirect('/rh/empresa?msg=dados_salvos');
     } catch (error) {
@@ -296,10 +324,10 @@ exports.cadastrarFuncionario = async (req, res) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const senha = typeof req.body.senha === 'string' ? req.body.senha : '';
 
-    if (!nome || !email || senha.length < 6) {
+    if (!nome || !email || senha.length < 6 || senha.length > 128 || nome.length > 120 || email.length > 180) {
         return res.status(400).render('erro_generico', {
             titulo: 'Dados Inválidos',
-            mensagem: 'Informe nome, e-mail válido e senha com pelo menos 6 caracteres.',
+            mensagem: 'Informe nome (até 120 caracteres), e-mail válido e senha entre 6 e 128 caracteres.',
             voltarLink: '/cadastro'
         });
     }
@@ -424,11 +452,11 @@ exports.editarFuncionario = async (req, res) => {
         const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
         const senha = typeof req.body.senha === 'string' ? req.body.senha : '';
 
-        if (!nome || !email) {
+        if (!nome || !email || nome.length > 120 || email.length > 180) {
             return res.status(400).send('Nome e e-mail são obrigatórios.');
         }
-        if (senha.trim() !== '' && senha.length < 6) {
-            return res.status(400).send('A nova senha deve ter pelo menos 6 caracteres.');
+        if (senha.trim() !== '' && (senha.length < 6 || senha.length > 128)) {
+            return res.status(400).send('A nova senha deve ter entre 6 e 128 caracteres.');
         }
 
         const diasTrabalhoStr = normalizarDiasTrabalho(req.body.diasTrabalho);
@@ -461,7 +489,11 @@ exports.editarFuncionario = async (req, res) => {
         if (error.code === 'P2002') {
             return res.status(400).send('Este e-mail já está em uso por outro usuário.');
         }
-        res.status(500).send('Erro ao salvar os dados: ' + error.message);
+        console.error('Erro ao editar funcionário:', error);
+        const msgSegura = error.message && error.message.includes('Rosto não detectado')
+            ? error.message
+            : 'Não foi possível salvar os dados do colaborador.';
+        res.status(500).send(msgSegura);
     }
 };
 
@@ -499,6 +531,43 @@ exports.agendarFerias = async (req, res) => {
     } catch (error) { res.status(500).send('Erro.'); }
 };
 
+exports.excluirFerias = async (req, res) => {
+    try {
+        const feriasId = Number(req.params.id);
+        const empresaId = req.session.empresaId;
+        if (!Number.isInteger(feriasId) || feriasId <= 0 || !empresaId) {
+            return res.status(400).send('Requisição inválida.');
+        }
+
+        const ferias = await prisma.ferias.findUnique({
+            where: { id: feriasId },
+            include: { user: { select: { id: true, nome: true, empresaId: true } } }
+        });
+
+        if (!ferias) return res.status(404).send('Período de férias não encontrado.');
+        if (!ferias.user || ferias.user.empresaId !== empresaId) {
+            return res.status(403).send('Acesso negado.');
+        }
+
+        await prisma.$transaction(async (tx) => {
+            await tx.ferias.delete({ where: { id: ferias.id } });
+            await tx.logAuditoria.create({
+                data: {
+                    acao: 'EXCLUSAO_FERIAS',
+                    detalhes: `Férias de ${ferias.dataInicio} a ${ferias.dataFim} removidas para ${ferias.user.nome}.`,
+                    autorId: req.session.userId,
+                    alvoUserId: ferias.user.id,
+                    empresaId
+                }
+            });
+        });
+
+        res.redirect('/rh/dashboard?msg=ferias_excluidas');
+    } catch (error) {
+        res.status(500).send('Erro ao excluir férias.');
+    }
+};
+
 exports.excluirRegistroPonto = async (req, res) => {
     try {
         const registroId = Number(req.params.id);
@@ -509,7 +578,7 @@ exports.excluirRegistroPonto = async (req, res) => {
 
         const registro = await prisma.registroPonto.findUnique({
             where: { id: registroId },
-            include: { user: { select: { empresaId: true } } }
+            include: { user: { select: { id: true, nome: true, empresaId: true } } }
         });
 
         if (!registro) {
@@ -519,7 +588,19 @@ exports.excluirRegistroPonto = async (req, res) => {
             return res.status(403).send('Acesso negado: registro pertence a outra empresa.');
         }
 
-        await prisma.registroPonto.delete({ where: { id: registro.id } });
+        const horarioLog = new Date(registro.timestamp).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+        await prisma.$transaction(async (tx) => {
+            await tx.registroPonto.delete({ where: { id: registro.id } });
+            await tx.logAuditoria.create({
+                data: {
+                    acao: 'EXCLUSAO_PONTO',
+                    detalhes: `Excluído registro "${registro.tipo}" de ${horarioLog} (${registro.user.nome}).`,
+                    autorId: req.session.userId,
+                    alvoUserId: registro.user.id,
+                    empresaId
+                }
+            });
+        });
 
         let destino = '/rh/dashboard?msg=registro_excluido';
         const referer = req.header('Referer');
@@ -587,6 +668,12 @@ exports.salvarRegistroManual = async (req, res) => {
             'Saida': criarTs(saida)
         };
 
+        const justificativa = typeof req.body.justificativa === 'string' ? req.body.justificativa.trim().slice(0, 500) : '';
+        const resumoBatidas = Object.entries(timestamps)
+            .filter(([, dt]) => dt && !isNaN(dt))
+            .map(([tipo, dt]) => `${tipo}: ${dt.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' })}`)
+            .join(', ');
+
         await prisma.$transaction(async (tx) => {
             await tx.registroPonto.deleteMany({
                 where: {
@@ -603,16 +690,199 @@ exports.salvarRegistroManual = async (req, res) => {
                             userId: funcionario.id,
                             tipo,
                             timestamp: timestamps[tipo],
+                            protocolo: jornadaService.gerarProtocoloPonto({
+                                userId: funcionario.id,
+                                empresaId,
+                                tipo,
+                                timestamp: timestamps[tipo]
+                            }),
                             fotoUrl: 'Lançamento Manual (RH)'
                         }
                     });
                 }
             }
+
+            await tx.logAuditoria.create({
+                data: {
+                    acao: 'LANCAMENTO_MANUAL',
+                    detalhes: `Data ${data} (${funcionario.nome}) — ${resumoBatidas || 'Dia zerado'}.`,
+                    justificativa: justificativa || null,
+                    autorId: req.session.userId,
+                    alvoUserId: funcionario.id,
+                    empresaId
+                }
+            });
         });
 
         res.redirect('/rh/dashboard?msg=registro_manual_ok');
     } catch (error) {
-        res.status(500).send(`Erro ao salvar manual: ${error.message}`);
+        console.error('Erro ao salvar lançamento manual:', error);
+        res.status(500).send('Erro interno ao salvar o lançamento manual.');
+    }
+};
+
+exports.renderOcorrencias = async (req, res) => {
+    try {
+        const empresaId = req.session.empresaId;
+        const [listaFuncionarios, feriados, abonos, logsAuditoria] = await Promise.all([
+            prisma.user.findMany({ where: { role: { in: ['funcionario', 'rh'] }, empresaId }, orderBy: { nome: 'asc' } }),
+            prisma.feriado.findMany({ where: { empresaId }, orderBy: { data: 'desc' } }),
+            prisma.abono.findMany({
+                where: { user: { empresaId } },
+                include: { user: { select: { id: true, nome: true } } },
+                orderBy: { data: 'desc' },
+                take: 100
+            }),
+            prisma.logAuditoria.findMany({
+                where: { empresaId },
+                include: {
+                    autor: { select: { nome: true } },
+                    alvoUser: { select: { nome: true } }
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 100
+            })
+        ]);
+
+        res.render('rh_ocorrencias', {
+            listaFuncionarios,
+            feriados,
+            abonos,
+            logsAuditoria,
+            query: req.query
+        });
+    } catch (error) {
+        console.error('Erro ao carregar ocorrências/auditoria:', error);
+        res.status(500).send('Erro ao carregar ocorrências e auditoria.');
+    }
+};
+
+exports.cadastrarFeriado = async (req, res) => {
+    try {
+        const empresaId = req.session.empresaId;
+        const data = typeof req.body.data === 'string' ? req.body.data.trim() : '';
+        const descricao = typeof req.body.descricao === 'string' ? req.body.descricao.trim() : '';
+
+        if (!REGEX_DATA.test(data) || !descricao || descricao.length > 150) {
+            return res.redirect('/rh/ocorrencias?erro=feriado_invalido');
+        }
+
+        await prisma.$transaction(async (tx) => {
+            await tx.feriado.upsert({
+                where: { empresaId_data: { empresaId, data } },
+                update: { descricao },
+                create: { data, descricao, empresaId }
+            });
+            await tx.logAuditoria.create({
+                data: {
+                    acao: 'CADASTRO_FERIADO',
+                    detalhes: `Feriado cadastrado em ${data}: ${descricao}.`,
+                    autorId: req.session.userId,
+                    empresaId
+                }
+            });
+        });
+
+        res.redirect('/rh/ocorrencias?msg=feriado_salvo');
+    } catch (error) {
+        res.status(500).send('Erro ao cadastrar feriado.');
+    }
+};
+
+exports.excluirFeriado = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        const empresaId = req.session.empresaId;
+        const feriado = await prisma.feriado.findFirst({ where: { id, empresaId } });
+        if (!feriado) return res.status(404).send('Feriado não encontrado.');
+
+        await prisma.$transaction(async (tx) => {
+            await tx.feriado.delete({ where: { id: feriado.id } });
+            await tx.logAuditoria.create({
+                data: {
+                    acao: 'EXCLUSAO_FERIADO',
+                    detalhes: `Feriado removido: ${feriado.data} (${feriado.descricao}).`,
+                    autorId: req.session.userId,
+                    empresaId
+                }
+            });
+        });
+
+        res.redirect('/rh/ocorrencias?msg=feriado_excluido');
+    } catch (error) {
+        res.status(500).send('Erro ao excluir feriado.');
+    }
+};
+
+exports.cadastrarAbono = async (req, res) => {
+    try {
+        const empresaId = req.session.empresaId;
+        const userId = Number(req.body.funcionarioId);
+        const data = typeof req.body.data === 'string' ? req.body.data.trim() : '';
+        const motivo = typeof req.body.motivo === 'string' ? req.body.motivo.trim() : '';
+
+        if (!REGEX_DATA.test(data) || !motivo || motivo.length > 200 || !Number.isInteger(userId) || userId <= 0) {
+            return res.redirect('/rh/ocorrencias?erro=abono_invalido');
+        }
+
+        const funcionario = await prisma.user.findFirst({
+            where: { id: userId, empresaId, role: { in: ['funcionario', 'rh'] } }
+        });
+        if (!funcionario) return res.status(404).send('Colaborador não encontrado.');
+
+        await prisma.$transaction(async (tx) => {
+            await tx.abono.upsert({
+                where: { userId_data: { userId: funcionario.id, data } },
+                update: { motivo },
+                create: { userId: funcionario.id, data, motivo }
+            });
+            await tx.logAuditoria.create({
+                data: {
+                    acao: 'CADASTRO_ABONO',
+                    detalhes: `Abono registrado em ${data} para ${funcionario.nome}.`,
+                    justificativa: motivo,
+                    autorId: req.session.userId,
+                    alvoUserId: funcionario.id,
+                    empresaId
+                }
+            });
+        });
+
+        res.redirect('/rh/ocorrencias?msg=abono_salvo');
+    } catch (error) {
+        res.status(500).send('Erro ao cadastrar abono.');
+    }
+};
+
+exports.excluirAbono = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        const empresaId = req.session.empresaId;
+        const abono = await prisma.abono.findUnique({
+            where: { id },
+            include: { user: { select: { id: true, nome: true, empresaId: true } } }
+        });
+
+        if (!abono) return res.status(404).send('Abono não encontrado.');
+        if (!abono.user || abono.user.empresaId !== empresaId) return res.status(403).send('Acesso negado.');
+
+        await prisma.$transaction(async (tx) => {
+            await tx.abono.delete({ where: { id: abono.id } });
+            await tx.logAuditoria.create({
+                data: {
+                    acao: 'EXCLUSAO_ABONO',
+                    detalhes: `Abono de ${abono.data} removido para ${abono.user.nome}.`,
+                    justificativa: abono.motivo,
+                    autorId: req.session.userId,
+                    alvoUserId: abono.user.id,
+                    empresaId
+                }
+            });
+        });
+
+        res.redirect('/rh/ocorrencias?msg=abono_excluido');
+    } catch (error) {
+        res.status(500).send('Erro ao excluir abono.');
     }
 };
 
@@ -629,13 +899,15 @@ exports.renderRelatorios = async (req, res) => {
         const fim = dataFim || hoje.toISOString().split('T')[0];
         const funcIdSelecionado = funcionarioId || 'todos';
 
-        const { listaFuncionarios, funcionariosParaProcessar, registros, ferias } =
+        const { listaFuncionarios, funcionariosParaProcessar, registros, ferias, feriados, abonos } =
             await carregarDadosPeriodo(empresaId, funcIdSelecionado, inicio, fim);
 
         const faltas = jornadaService.gerarRelatorioFaltas({
             funcionarios: funcionariosParaProcessar,
             registros,
             ferias,
+            feriados,
+            abonos,
             dataInicio: inicio,
             dataFim: fim
         });
@@ -653,13 +925,15 @@ exports.downloadRelatorioCsv = async (req, res) => {
         if (!dataInicio || !dataFim) return res.status(400).send("Datas vazias.");
         const funcIdSelecionado = funcionarioId || 'todos';
 
-        const { funcionariosParaProcessar, registros, ferias } =
+        const { funcionariosParaProcessar, registros, ferias, feriados, abonos } =
             await carregarDadosPeriodo(empresaId, funcIdSelecionado, dataInicio, dataFim);
 
         const faltas = jornadaService.gerarRelatorioFaltas({
             funcionarios: funcionariosParaProcessar,
             registros,
             ferias,
+            feriados,
+            abonos,
             dataInicio,
             dataFim
         });
@@ -696,13 +970,15 @@ exports.renderFolhaPonto = async (req, res) => {
             });
         }
 
-        const { listaFuncionarios, funcionariosParaProcessar, registros, ferias, duracaoAlmoco } =
+        const { listaFuncionarios, funcionariosParaProcessar, registros, ferias, feriados, abonos, duracaoAlmoco } =
             await carregarDadosPeriodo(empresaId, funcionarioId, dataInicio, dataFim);
 
         const relatorioAgrupado = jornadaService.gerarFolhaPontoEquipe({
             funcionarios: funcionariosParaProcessar,
             registros,
             ferias,
+            feriados,
+            abonos,
             dataInicio,
             dataFim,
             duracaoAlmoco
@@ -727,23 +1003,25 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
 
         const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
         const planoAtual = empresa && empresa.plano ? empresa.plano.toLowerCase() : 'starter';
-        const podeExportarPdf = (empresa && empresa.id === 1) || ['pro', 'enterprise'].includes(planoAtual);
+        const podeExportarPdf = (empresa && empresa.id === 1) || ['trial', 'pro', 'enterprise'].includes(planoAtual);
 
         if (!podeExportarPdf) {
             return res.status(403).render('erro_generico', {
                 titulo: 'Recurso do Plano Profissional',
-                mensagem: 'O seu plano atual não contempla a exportação da folha de ponto em PDF. Faça o upgrade para o plano Profissional ou Enterprise para liberar este recurso.',
+                mensagem: 'O seu plano atual (Starter) não contempla a exportação da folha de ponto em PDF. Faça o upgrade para o plano Profissional ou Enterprise para liberar este recurso.',
                 voltarLink: '/planos'
             });
         }
 
-        const { funcionariosParaProcessar, registros, ferias, duracaoAlmoco } =
+        const { funcionariosParaProcessar, registros, ferias, feriados, abonos, duracaoAlmoco } =
             await carregarDadosPeriodo(empresaId, funcionarioId, dataInicio, dataFim);
 
         const relatorioAgrupado = jornadaService.gerarFolhaPontoEquipe({
             funcionarios: funcionariosParaProcessar,
             registros,
             ferias,
+            feriados,
+            abonos,
             dataInicio,
             dataFim,
             duracaoAlmoco
@@ -752,14 +1030,31 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
         let logoBase64 = null;
         if (empresa && empresa.logoPath) {
             try {
-                if (empresa.logoPath.startsWith('http')) {
-                    const response = await fetch(empresa.logoPath);
-                    const buffer = await response.arrayBuffer();
-                    const mimeType = empresa.logoPath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-                    logoBase64 = `data:${mimeType};base64,${Buffer.from(buffer).toString('base64')}`;
-                } else {
-                    const p = path.join(__dirname, '..', 'public', empresa.logoPath);
-                    if (fs.existsSync(p)) logoBase64 = `data:image/jpeg;base64,${fs.readFileSync(p).toString('base64')}`;
+                if (empresa.logoPath.startsWith('https://')) {
+                    const urlLogo = new URL(empresa.logoPath);
+                    const host = urlLogo.hostname.toLowerCase();
+                    const hostBloqueado = host === 'localhost' || host === 'db' || host === 'insightface' ||
+                        /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1)/.test(host);
+                    const origemPermitida = !supabaseUrl || urlLogo.origin === new URL(supabaseUrl).origin;
+
+                    if (!hostBloqueado && origemPermitida) {
+                        const response = await fetch(urlLogo.toString(), { signal: AbortSignal.timeout(5000) });
+                        if (response.ok) {
+                            const buffer = await response.arrayBuffer();
+                            if (buffer.byteLength <= 2 * 1024 * 1024) {
+                                const mimeType = empresa.logoPath.toLowerCase().endsWith('.png')
+                                    ? 'image/png'
+                                    : (empresa.logoPath.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+                                logoBase64 = `data:${mimeType};base64,${Buffer.from(buffer).toString('base64')}`;
+                            }
+                        }
+                    }
+                } else if (!empresa.logoPath.startsWith('http://')) {
+                    const publicDir = path.resolve(__dirname, '..', 'public');
+                    const resolved = path.resolve(publicDir, empresa.logoPath);
+                    if (resolved.startsWith(publicDir + path.sep) && fs.existsSync(resolved)) {
+                        logoBase64 = `data:image/jpeg;base64,${fs.readFileSync(resolved).toString('base64')}`;
+                    }
                 }
             } catch (error) {
                 console.error("Erro ao embutir a logo no PDF:", error);
@@ -773,17 +1068,63 @@ exports.downloadFolhaPontoPdf = async (req, res) => {
             empresa: { nome: empresa ? empresa.nome : '', cnpj: empresa ? empresa.cnpj : '', logoBase64 }
         });
         if (!puppeteer) throw new Error("Puppeteer não carregado.");
-        const browser = await puppeteer.launch({ ...chromiumArgs, args: [...(chromiumArgs.args || []), '--no-sandbox', '--disable-setuid-sandbox'] });
-        const page = await browser.newPage();
-        await page.setContent(html, { waitUntil: 'networkidle0' });
-        const pdf = await page.pdf({ format: 'A4', printBackground: true });
-        await browser.close();
 
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="espelho.pdf"`);
-        res.send(pdf);
+        let browser = null;
+        try {
+            browser = await puppeteer.launch({ ...chromiumArgs, args: [...(chromiumArgs.args || []), '--no-sandbox', '--disable-setuid-sandbox'] });
+            const page = await browser.newPage();
+            await page.setRequestInterception(true);
+            page.on('request', (reqIntercept) => {
+                if (reqIntercept.url().startsWith('data:') || reqIntercept.url() === 'about:blank') {
+                    reqIntercept.continue();
+                } else {
+                    reqIntercept.abort();
+                }
+            });
+            await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 15000 });
+            const pdf = await page.pdf({ format: 'A4', printBackground: true });
+
+            res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Content-Disposition', `attachment; filename="espelho.pdf"`);
+            res.send(pdf);
+        } finally {
+            if (browser) {
+                await browser.close().catch(() => {});
+            }
+        }
     } catch (e) {
         console.error("Erro na geração do PDF:", e);
         res.status(500).send("Erro ao gerar o PDF.");
+    }
+};
+
+exports.downloadAfd = async (req, res) => {
+    try {
+        const { empresaId } = req.session;
+        const { dataInicio, dataFim, funcionarioId } = req.query;
+        if (!dataInicio || !dataFim) return res.status(400).send('Datas obrigatórias.');
+
+        const empresa = await prisma.empresa.findUnique({ where: { id: empresaId } });
+        const planoAtual = empresa && empresa.plano ? empresa.plano.toLowerCase() : 'starter';
+        const podeExportar = (empresa && empresa.id === 1) || ['trial', 'pro', 'enterprise'].includes(planoAtual);
+
+        if (!podeExportar) {
+            return res.status(403).render('erro_generico', {
+                titulo: 'Recurso do Plano Profissional',
+                mensagem: 'A exportação AFD (Portaria 671) está disponível nos planos Profissional e Enterprise (e liberada durante o período de teste gratuito).',
+                voltarLink: '/planos'
+            });
+        }
+
+        const { registros } = await carregarDadosPeriodo(empresaId, funcionarioId || 'todos', dataInicio, dataFim);
+        const conteudoAfd = afdService.gerarArquivoAFD({ empresa, registros, dataInicio, dataFim });
+
+        const cnpjArquivo = (empresa?.cnpj || `emp${empresaId}`).replace(/\D/g, '') || `emp${empresaId}`;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="AFD_${cnpjArquivo}_${dataInicio}_${dataFim}.txt"`);
+        res.send(Buffer.from(conteudoAfd, 'utf8'));
+    } catch (error) {
+        console.error('Erro ao gerar AFD:', error);
+        res.status(500).send('Erro ao gerar arquivo AFD.');
     }
 };

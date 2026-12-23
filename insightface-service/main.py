@@ -5,6 +5,9 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from insightface.app import FaceAnalysis
 
 MIN_DET_SCORE = 0.5
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_PIXELS = 25_000_000
+MAX_INFERENCE_SIDE = 1280
 face_app: FaceAnalysis | None = None
 
 
@@ -26,9 +29,12 @@ async def extract_embedding(file: UploadFile = File(...)):
     if face_app is None:
         raise HTTPException(status_code=503, detail="Modelo facial ainda está carregando.")
 
-    raw_bytes = await file.read()
+    raw_bytes = await file.read(MAX_IMAGE_BYTES + 1)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Imagem vazia.")
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        del raw_bytes
+        raise HTTPException(status_code=413, detail="Imagem excede o limite máximo de 5 MB.")
 
     np_buffer = np.frombuffer(raw_bytes, dtype=np.uint8)
     del raw_bytes
@@ -38,6 +44,16 @@ async def extract_embedding(file: UploadFile = File(...)):
 
     if img is None:
         raise HTTPException(status_code=400, detail="Arquivo de imagem inválido ou corrompido.")
+
+    h, w = img.shape[:2]
+    if h <= 0 or w <= 0 or (h * w) > MAX_IMAGE_PIXELS:
+        del img
+        raise HTTPException(status_code=400, detail="Resolução de imagem acima do limite permitido.")
+
+    maior_lado = max(h, w)
+    if maior_lado > MAX_INFERENCE_SIDE:
+        escala = MAX_INFERENCE_SIDE / float(maior_lado)
+        img = cv2.resize(img, (int(w * escala), int(h * escala)), interpolation=cv2.INTER_AREA)
 
     faces = face_app.get(img)
     del img

@@ -31,6 +31,14 @@ router.post('/rh/funcionario/editar/:id', upload.single('fotoReferencia'), rhCon
 // Ações Rápidas da Dashboard (Férias e Horários)
 router.post('/rh/funcionario/:id/horario', rhController.definirHorario);
 router.post('/rh/funcionario/ferias', rhController.agendarFerias);
+router.post('/rh/funcionario/ferias/excluir/:id', rhController.excluirFerias);
+
+// Ocorrências (Feriados, Abonos/Atestados e Auditoria)
+router.get('/rh/ocorrencias', rhController.renderOcorrencias);
+router.post('/rh/feriados', rhController.cadastrarFeriado);
+router.post('/rh/feriados/excluir/:id', rhController.excluirFeriado);
+router.post('/rh/abonos', rhController.cadastrarAbono);
+router.post('/rh/abonos/excluir/:id', rhController.excluirAbono);
 
 // ==========================================
 // Ajuste Manual e Exclusão de Ponto
@@ -54,5 +62,6 @@ router.get('/rh/relatorios', rhController.renderRelatorios);
 router.get('/rh/relatorios/download', rhController.downloadRelatorioCsv);
 router.get('/rh/relatorios/folha-ponto', rhController.renderFolhaPonto);
 router.get('/rh/relatorios/folha-ponto/pdf', rhController.downloadFolhaPontoPdf);
+router.get('/rh/relatorios/afd', rhController.downloadAfd);
 
 module.exports = router;

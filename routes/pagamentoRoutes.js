@@ -1,6 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const pagamentoController = require('../controllers/pagamentoController');
+const { criarRateLimiter } = require('../middlewares/rateLimit');
+
+const limiterCheckout = criarRateLimiter({ janelaMs: 15 * 60 * 1000, maxTentativas: 15, mensagem: 'Muitas tentativas de checkout. Aguarde alguns minutos.' });
 
 // ==========================================
 // A NOSSA NOVA LANDING PAGE (Página Inicial)
@@ -22,7 +25,7 @@ router.get('/', (req, res) => {
 router.get('/planos', pagamentoController.renderPlanos); 
 
 // Rotas de pagamento (Asaas)
-router.post('/pagamento/checkout', pagamentoController.checkout);
+router.post('/pagamento/checkout', limiterCheckout, pagamentoController.checkout);
 router.post('/pagamento/webhook', pagamentoController.webhook);
 
 router.get('/pagamento/status/:id', pagamentoController.verificarStatus);

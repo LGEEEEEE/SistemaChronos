@@ -23,13 +23,18 @@ exports.salvarInscricao = async (req, res) => {
         if (!userId) {
             return res.status(401).json({ erro: 'Usuário não autenticado.' });
         }
-        if (!subscription || typeof subscription.endpoint !== 'string') {
+        if (!subscription || typeof subscription.endpoint !== 'string' || !subscription.endpoint.startsWith('https://')) {
             return res.status(400).json({ erro: 'Dados de inscrição inválidos.' });
+        }
+
+        const serialized = JSON.stringify(subscription);
+        if (serialized.length > 4096) {
+            return res.status(400).json({ erro: 'Inscrição excede o tamanho permitido.' });
         }
 
         await prisma.user.update({
             where: { id: userId },
-            data: { pushSubscription: JSON.stringify(subscription) }
+            data: { pushSubscription: serialized }
         });
 
         res.status(201).json({ sucesso: true, mensagem: 'Inscrição de notificação salva!' });
@@ -57,8 +62,8 @@ exports.dispararNotificacao = async (req, res) => {
         const subscription = JSON.parse(funcionario.pushSubscription);
 
         const payload = JSON.stringify({
-            title: titulo || 'Chronos - Lembrete de Ponto',
-            body: mensagem || 'Não se esqueça de registrar seu ponto.',
+            title: String(titulo || 'Chronos - Lembrete de Ponto').slice(0, 150),
+            body: String(mensagem || 'Não se esqueça de registrar seu ponto.').slice(0, 400),
             icon: '/icons/icon-192.png',
             badge: '/icons/icon-192.png'
         });

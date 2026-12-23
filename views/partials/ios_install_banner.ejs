@@ -1,0 +1,29 @@
+<div id="iosPwaBanner" class="alert alert-light border shadow-sm d-none align-items-center justify-content-between gap-2 mb-3 small" role="region" aria-label="Instalar aplicativo no iPhone">
+    <div>
+        <strong class="text-dark">Instale o Chronos no seu iPhone:</strong>
+        <span class="text-muted">toque em <strong>Compartilhar</strong> na barra do Safari e selecione <strong>Adicionar à Tela de Início</strong>.</span>
+    </div>
+    <button type="button" id="btnFecharIosBanner" class="btn-close btn-sm flex-shrink-0" aria-label="Dispensar aviso"></button>
+</div>
+<script>
+    (function () {
+        const banner = document.getElementById('iosPwaBanner');
+        if (!banner) return;
+        const ua = window.navigator.userAgent || '';
+        const isIos = /iPhone|iPad|iPod/i.test(ua);
+        const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|OPiOS|EdgiOS/i.test(ua);
+        const isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+        const dismissed = localStorage.getItem('chronos_ios_pwa_dismissed') === '1';
+
+        if (isIos && isSafari && !isStandalone && !dismissed) {
+            banner.classList.remove('d-none');
+            banner.classList.add('d-flex');
+        }
+
+        document.getElementById('btnFecharIosBanner')?.addEventListener('click', function () {
+            localStorage.setItem('chronos_ios_pwa_dismissed', '1');
+            banner.classList.add('d-none');
+            banner.classList.remove('d-flex');
+        });
+    })();
+</script>

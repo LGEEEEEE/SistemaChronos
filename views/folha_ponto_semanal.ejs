@@ -46,18 +46,36 @@
 
         <%
             const planoAtual = typeof empresa !== 'undefined' && empresa && empresa.plano ? empresa.plano.toLowerCase() : 'starter';
-            const podeExportarPdf = (typeof empresa !== 'undefined' && empresa && empresa.id === 1) || ['pro', 'enterprise'].includes(planoAtual);
+            const emTesteGratuito = planoAtual === 'trial' && (!empresa || empresa.id !== 1);
+            const podeExportarPdf = (typeof empresa !== 'undefined' && empresa && empresa.id === 1) || ['trial', 'pro', 'enterprise'].includes(planoAtual);
         %>
 
         <% if (relatorioAgrupado) { %>
-            <div class="text-end mb-3">
+            <% if (emTesteGratuito) { %>
+                <div class="alert alert-info border-start border-4 border-info py-2 px-3 mb-3 small d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div>
+                        <strong>Modo de Teste (7 dias):</strong> a exportação em <strong>PDF Oficial</strong> e <strong>AFD (Portaria 671)</strong> está liberada para avaliação. Após o período de teste, esses recursos permanecem exclusivos dos planos <strong>Profissional</strong> e <strong>Enterprise</strong>.
+                    </div>
+                    <a href="/planos" class="btn btn-primary btn-sm fw-semibold">Ver Planos</a>
+                </div>
+            <% } %>
+            <div class="d-flex justify-content-end gap-2 flex-wrap mb-3">
                 <% if (podeExportarPdf) { %>
+                    <a href="/rh/relatorios/afd?dataInicio=<%= dataInicioSelecionada %>&dataFim=<%= dataFimSelecionada %>&funcionarioId=<%= funcionarioIdSelecionado %>"
+                       class="btn btn-outline-dark fw-semibold shadow-sm">
+                       Exportar AFD (Portaria 671)
+                       <% if (emTesteGratuito) { %><span class="badge bg-info text-dark ms-1">PRO (Teste)</span><% } %>
+                    </a>
                     <a href="/rh/relatorios/folha-ponto/pdf?dataInicio=<%= dataInicioSelecionada %>&dataFim=<%= dataFimSelecionada %>&funcionarioId=<%= funcionarioIdSelecionado %>"
                        class="btn btn-danger fw-semibold shadow-sm">
                        Baixar PDF Oficial
+                       <% if (emTesteGratuito) { %><span class="badge bg-light text-dark ms-1">PRO (Teste)</span><% } %>
                     </a>
                 <% } else { %>
-                    <button type="button" id="btnPdfBloqueado" class="btn btn-outline-danger fw-semibold shadow-sm">
+                    <button type="button" class="btn btn-outline-dark fw-semibold shadow-sm btn-recurso-pro" data-recurso="a exportação do arquivo AFD (Portaria 671)">
+                        Exportar AFD (Portaria 671) <span class="badge bg-warning text-dark ms-1">PRO</span>
+                    </button>
+                    <button type="button" id="btnPdfBloqueado" class="btn btn-outline-danger fw-semibold shadow-sm btn-recurso-pro" data-recurso="a exportação da folha de ponto em PDF">
                         Baixar PDF Oficial <span class="badge bg-warning text-dark ms-1">PRO</span>
                     </button>
                 <% } %>
@@ -67,8 +85,21 @@
         <% if (relatorioAgrupado && relatorioAgrupado.length > 0) { %>
             <% relatorioAgrupado.forEach(funcionario => { %>
                 <div class="card shadow-sm border-0 mb-4">
-                    <div class="card-header bg-white py-3">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <h5 class="mb-0 fw-bold text-dark"><%= funcionario.nome %></h5>
+                        <% if (funcionario.resumo) { %>
+                            <div class="d-flex flex-wrap gap-2 small">
+                                <span class="badge bg-light text-dark border px-2 py-2">Trabalhado: <strong><%= funcionario.resumo.totalTrabalhado %></strong></span>
+                                <span class="badge bg-light border px-2 py-2 <%= funcionario.resumo.saldoAcumulado.startsWith('+') ? 'text-success' : 'text-danger' %>">Saldo Acumulado: <strong><%= funcionario.resumo.saldoAcumulado %></strong></span>
+                                <span class="badge bg-light text-danger border px-2 py-2">Faltas: <strong><%= funcionario.resumo.totalFaltas %></strong></span>
+                                <% if (funcionario.resumo.totalAbonos > 0) { %>
+                                    <span class="badge bg-light text-primary border px-2 py-2">Abonos: <strong><%= funcionario.resumo.totalAbonos %></strong></span>
+                                <% } %>
+                                <% if (funcionario.resumo.totalFeriados > 0) { %>
+                                    <span class="badge bg-light text-secondary border px-2 py-2">Feriados: <strong><%= funcionario.resumo.totalFeriados %></strong></span>
+                                <% } %>
+                            </div>
+                        <% } %>
                     </div>
                     <div class="card-body p-0">
                         <% funcionario.semanas.forEach(semana => { %>
@@ -120,13 +151,16 @@
     </div>
     <%- include('partials/modal') %>
     <script>
-        document.getElementById('btnPdfBloqueado')?.addEventListener('click', function () {
-            window.chronosModal.aviso({
-                titulo: 'Funcionalidade do Plano Profissional',
-                mensagem: 'O seu plano atual não contempla a exportação da folha de ponto em PDF. Faça o upgrade para o plano Profissional (ou solicite o Enterprise) para liberar este recurso.',
-                ctaLabel: 'Fazer Upgrade de Plano',
-                ctaHref: '/planos',
-                textoFechar: 'Fechar'
+        document.querySelectorAll('.btn-recurso-pro').forEach((btn) => {
+            btn.addEventListener('click', function () {
+                const recurso = this.dataset.recurso || 'este recurso';
+                window.chronosModal.aviso({
+                    titulo: 'Funcionalidade do Plano Profissional',
+                    mensagem: `O seu plano atual não contempla ${recurso}. Faça o upgrade para o plano Profissional (ou solicite o Enterprise) para liberar este recurso.`,
+                    ctaLabel: 'Fazer Upgrade de Plano',
+                    ctaHref: '/planos',
+                    textoFechar: 'Fechar'
+                });
             });
         });
     </script>

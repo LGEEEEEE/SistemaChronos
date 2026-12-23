@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <%- include('partials/head', { title: 'Feriados, Abonos e Auditoria - Chronos' }) %>
+</head>
+<body>
+
+    <%- include('partials/navbar', {
+        brandHref: '/rh/dashboard',
+        fluid: true,
+        badge: 'RH',
+        backHref: '/rh/dashboard',
+        backLabel: 'Painel RH'
+    }) %>
+
+    <div class="container-fluid px-4 py-4">
+        <h3 class="fw-bold text-dark mb-4">Feriados, Abonos e Trilha de Auditoria</h3>
+
+        <% if (locals.query) { %>
+            <% if (query.msg === 'feriado_salvo') { %>
+                <div class="alert alert-success fw-semibold shadow-sm">Feriado cadastrado com sucesso.</div>
+            <% } %>
+            <% if (query.msg === 'feriado_excluido') { %>
+                <div class="alert alert-success fw-semibold shadow-sm">Feriado removido com sucesso.</div>
+            <% } %>
+            <% if (query.msg === 'abono_salvo') { %>
+                <div class="alert alert-success fw-semibold shadow-sm">Abono / atestado registrado com sucesso.</div>
+            <% } %>
+            <% if (query.msg === 'abono_excluido') { %>
+                <div class="alert alert-success fw-semibold shadow-sm">Abono removido com sucesso.</div>
+            <% } %>
+            <% if (query.erro === 'feriado_invalido') { %>
+                <div class="alert alert-danger fw-semibold shadow-sm">Informe uma data válida e a descrição do feriado.</div>
+            <% } %>
+            <% if (query.erro === 'abono_invalido') { %>
+                <div class="alert alert-danger fw-semibold shadow-sm">Selecione o colaborador, informe a data e o motivo do abono.</div>
+            <% } %>
+        <% } %>
+
+        <div class="row g-4 mb-4">
+            <div class="col-lg-6">
+                <div class="card shadow-sm border-0 rounded-3 h-100">
+                    <div class="card-header bg-white py-3">
+                        <h5 class="mb-0 fw-bold text-dark">Feriados da Empresa</h5>
+                        <p class="text-muted small mb-0">Datas cadastradas aqui não geram falta nem desconto de horas para a equipe.</p>
+                    </div>
+                    <div class="card-body">
+                        <form action="/rh/feriados" method="POST" class="row g-2 mb-4">
+                            <div class="col-sm-4">
+                                <input type="date" name="data" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-sm-5">
+                                <input type="text" name="descricao" class="form-control form-control-sm" placeholder="Ex: Natal, Aniversário da Cidade" required>
+                            </div>
+                            <div class="col-sm-3 d-grid">
+                                <button type="submit" class="btn btn-primary btn-sm fw-semibold">Adicionar</button>
+                            </div>
+                        </form>
+
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0">
+                                <thead class="table-light text-secondary">
+                                    <tr>
+                                        <th>Data</th>
+                                        <th>Descrição</th>
+                                        <th class="text-end">Ação</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <% if (feriados && feriados.length > 0) { %>
+                                        <% feriados.forEach(f => { %>
+                                            <tr>
+                                                <td class="fw-semibold"><%= new Date(f.data + 'T12:00:00').toLocaleDateString('pt-BR') %></td>
+                                                <td><%= f.descricao %></td>
+                                                <td class="text-end">
+                                                    <form action="/rh/feriados/excluir/<%= f.id %>" method="POST" class="m-0 d-inline" data-confirm="Deseja remover este feriado?" data-confirm-title="Remover Feriado" data-confirm-btn="Remover">
+                                                        <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">Excluir</button>
+                                                    </form>
+                                                </td>
+                                            </tr>
+                                        <% }) %>
+                                    <% } else { %>
+                                        <tr><td colspan="3" class="text-center text-muted py-3 small">Nenhum feriado cadastrado.</td></tr>
+                                    <% } %>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="card shadow-sm border-0 rounded-3 h-100">
+                    <div class="card-header bg-white py-3">
+                        <h5 class="mb-0 fw-bold text-dark">Abonos e Atestados</h5>
+                        <p class="text-muted small mb-0">Justifique ausências individuais para não contabilizar falta nem saldo negativo.</p>
+                    </div>
+                    <div class="card-body">
+                        <form action="/rh/abonos" method="POST" class="row g-2 mb-4">
+                            <div class="col-sm-4">
+                                <select name="funcionarioId" class="form-select form-select-sm" required>
+                                    <option value="">Colaborador...</option>
+                                    <% listaFuncionarios.forEach(u => { %>
+                                        <option value="<%= u.id %>"><%= u.nome %></option>
+                                    <% }) %>
+                                </select>
+                            </div>
+                            <div class="col-sm-3">
+                                <input type="date" name="data" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-sm-3">
+                                <input type="text" name="motivo" class="form-control form-control-sm" placeholder="Ex: Atestado médico" required>
+                            </div>
+                            <div class="col-sm-2 d-grid">
+                                <button type="submit" class="btn btn-success btn-sm fw-semibold">Abonar</button>
+                            </div>
+                        </form>
+
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0">
+                                <thead class="table-light text-secondary">
+                                    <tr>
+                                        <th>Colaborador</th>
+                                        <th>Data</th>
+                                        <th>Motivo</th>
+                                        <th class="text-end">Ação</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <% if (abonos && abonos.length > 0) { %>
+                                        <% abonos.forEach(a => { %>
+                                            <tr>
+                                                <td class="fw-semibold"><%= a.user ? a.user.nome : '-' %></td>
+                                                <td><%= new Date(a.data + 'T12:00:00').toLocaleDateString('pt-BR') %></td>
+                                                <td><%= a.motivo %></td>
+                                                <td class="text-end">
+                                                    <form action="/rh/abonos/excluir/<%= a.id %>" method="POST" class="m-0 d-inline" data-confirm="Deseja remover este abono?" data-confirm-title="Remover Abono" data-confirm-btn="Remover">
+                                                        <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">Excluir</button>
+                                                    </form>
+                                                </td>
+                                            </tr>
+                                        <% }) %>
+                                    <% } else { %>
+                                        <tr><td colspan="4" class="text-center text-muted py-3 small">Nenhum abono registrado.</td></tr>
+                                    <% } %>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card shadow-sm border-0 rounded-3 overflow-hidden">
+            <div class="card-header bg-white py-3">
+                <h5 class="mb-0 fw-bold text-dark">Trilha de Auditoria (Últimas 100 alterações)</h5>
+                <p class="text-muted small mb-0">Histórico de lançamentos manuais, exclusões de registros, férias, abonos e feriados.</p>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0 bg-white small">
+                    <thead class="table-light text-secondary">
+                        <tr>
+                            <th class="ps-4">Data / Hora</th>
+                            <th>Ação</th>
+                            <th>Responsável</th>
+                            <th>Colaborador</th>
+                            <th>Detalhes</th>
+                            <th>Justificativa</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <% if (logsAuditoria && logsAuditoria.length > 0) { %>
+                            <% logsAuditoria.forEach(log => { %>
+                                <tr>
+                                    <td class="ps-4 text-nowrap"><%= new Date(log.createdAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) %></td>
+                                    <td><span class="badge bg-light text-dark border"><%= log.acao %></span></td>
+                                    <td><%= log.autor ? log.autor.nome : 'Sistema' %></td>
+                                    <td><%= log.alvoUser ? log.alvoUser.nome : '-' %></td>
+                                    <td><%= log.detalhes %></td>
+                                    <td class="text-muted"><%= log.justificativa || '-' %></td>
+                                </tr>
+                            <% }) %>
+                        <% } else { %>
+                            <tr><td colspan="6" class="text-center text-muted py-4">Nenhuma movimentação auditada registrada ainda.</td></tr>
+                        <% } %>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <%- include('partials/modal') %>
+</body>
+</html>
